@@ -17,6 +17,7 @@ Read the first three before editing a graph; choose the rest by the task at hand
 | [precision.ts](precision.ts) | Canonical keys, duplicate/collapsed insertion reports, exact projections on an integer grid, atomic rejection of off-edge rounded splits, unresolved crossings |
 | [routing.ts](routing.ts) | A* length routing, longer but cheaper custom-cost paths, closed edges, missing endpoints, nonmutating virtual routes and excluded access legs |
 | [traversal.ts](traversal.ts) | Graphology BFS/DFS wrappers, snapshot callbacks and depth, all components versus one start, branch pruning and mutation guards |
+| [edge-walk.ts](edge-walk.ts) | Depth-first edge walk in left-turn order, edge numbering from a start and heading, depth along the walk, pruning past a node, mutation guard |
 | [snap-and-connect.ts](snap-and-connect.ts) | Project, split, then connect a spur; missing/endpoint projections and replacement of the old edge |
 | [nearest-node.ts](nearest-node.ts) | Indexed node exclusion with coordinates/snapshots, reference-scan parity, empty results and canonical precision |
 | [planarize.ts](planarize.ts) | Crossing geometry versus adjacency, all cuts in one edit, idempotence, edge-once path decomposition |

@@ -13,6 +13,8 @@ export type {
   NodeInput,
   NearestNodeOptions,
   TraversalCallback,
+  WalkEdgesCallback,
+  WalkEdgesOptions,
   EdgeInput,
   SpatialGraphOptions,
   GraphologyImportOptions,

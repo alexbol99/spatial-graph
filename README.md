@@ -461,6 +461,63 @@ graph.dfs(() => {
 });
 ```
 
+`walkEdges(callback, { start, heading })` visits each edge once, depth
+first. At each node it takes the first unvisited edge in `getNeighborsByLeftTurn`
+order measured from the walking direction (smallest counterclockwise turn first:
+straight ahead, then left, then right), and backtracks when none is left.
+Components follow `getConnectedComponents()` order; each starts at `start` when it
+is in that component, otherwise at its first node. The first turn is measured
+from `heading` (default `[1, 0]`). Visitors receive `(SpatialEdge, from, to, depth)`,
+where `from`/`to` give the walking direction and `depth` counts edges on the
+current walk before this one. Returning `true` stops expansion past `to`; edges
+reachable only through it stay unvisited. The usual mutation guard applies.
+
+<!-- example: edge-walk.ts -->
+
+```ts
+import { SpatialGraph } from '@flatten-js/spatial-graph';
+import type { Point2D } from '@flatten-js/spatial-graph';
+
+// A unit square with a tail at [1, 0].
+const graph = new SpatialGraph();
+graph.addEdge([
+  [0, 0],
+  [1, 0],
+]);
+graph.addEdge([
+  [1, 0],
+  [1, 1],
+]);
+graph.addEdge([
+  [1, 1],
+  [0, 1],
+]);
+graph.addEdge([
+  [0, 1],
+  [0, 0],
+]);
+graph.addEdge([
+  [1, 0],
+  [2, 0],
+]);
+
+// Number edges in walking order: each edge once, smallest counterclockwise turn first.
+const labels: string[] = [];
+graph.walkEdges(
+  (_edge, from, to, depth) => {
+    labels.push(`${labels.length + 1}: ${from.point} -> ${to.point} (depth ${depth})`);
+  },
+  { start: [0, 0], heading: [1, 0] },
+);
+
+// Returning true stops the walk past `to`; edges reachable only through it stay unvisited.
+const pruned: Point2D[] = [];
+graph.walkEdges((_edge, _from, to) => {
+  pruned.push(to.point);
+  return to.point[0] === 1 && to.point[1] === 0;
+});
+```
+
 ## API groups
 
 `getConnectedComponents()` calls `graphology-components` directly on private
@@ -474,7 +531,7 @@ a component differs from the previous BFS traversal; do not use it as a route.
 | Collections | `getNodes`, `getEdges`, `getNodePoints`, `getEdgeSegments`, `getNeighbors`, `getNodesByType`, `getJunctions`, `getStubs`, `getConnectedComponents` |
 | Metadata | `getNodeAttributes`, `getEdgeAttributes`, `mergeNodeAttributes`, `mergeEdgeAttributes`, node/edge label getters/setters, graph attribute methods |
 | Edits | `addNode`, `addEdge`, `addEdges`, `removeNode(s)`, `removeEdge(s)`, `removeStubNode`, `clear`, `moveNode(s)`, `mergeNodeInto`, `splitEdge`, `joinNode`, `collapseDegree2Node`, `union` |
-| Traversal | `bfs`, `bfsFromNode`, `dfs`, `dfsFromNode` |
+| Traversal | `bfs`, `bfsFromNode`, `dfs`, `dfsFromNode`, `walkEdges` |
 | Algorithms | `findNearestNode`, `findNearestEdge`, `getShortestPath`, `route`, `getPathLength`, `getLongestEdge`, `findPaths`, `findTerminalPaths`, `planarize`, `mergeNearbyNodes`, orthogonality/left-turn queries |
 | Copies and adapters | `copy`, `emptyCopy`, `nullCopy`, `getSubgraph`, `export`, `import`, `fromJSON`, `fromLegacyJSON`, Graphology/Flatten/GeoJSON methods, `fromPoints` |
 

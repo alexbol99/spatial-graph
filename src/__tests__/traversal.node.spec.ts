@@ -1,6 +1,13 @@
 import { describe, expect, it } from 'vitest';
-import { SpatialGraph, SpatialNode } from '../index.js';
-import type { Point2D, TraversalCallback } from '../index.js';
+import { SpatialEdge, SpatialGraph, SpatialNode } from '../index.js';
+import type {
+  Point2D,
+  Segment2D,
+  TraversalCallback,
+  Vector2D,
+  WalkEdgesCallback,
+  WalkEdgesOptions,
+} from '../index.js';
 
 const build = () => {
   const graph = new SpatialGraph();
@@ -205,4 +212,227 @@ describe('Graphology traversal wrappers', () => {
       expect(graph.removeNode([99, 99])).toBe(true);
     },
   );
+});
+
+const square = () => {
+  // Unit square with a tail at [1, 0], a second component and an isolated node.
+  const graph = new SpatialGraph();
+  graph.addEdges(
+    [
+      [
+        [0, 0],
+        [0, 1],
+      ],
+      [
+        [0, 0],
+        [1, 0],
+      ],
+      [
+        [1, 0],
+        [1, 1],
+      ],
+      [
+        [1, 1],
+        [0, 1],
+      ],
+      [
+        [1, 0],
+        [2, 0],
+      ],
+      [
+        [10, 0],
+        [11, 0],
+      ],
+    ].map((endpoints) => ({ endpoints: endpoints as unknown as Segment2D, attributes: {} })),
+  );
+  graph.addNode([99, 99]);
+  return graph;
+};
+
+type Step = [from: Point2D, to: Point2D, depth: number];
+
+const walk = (graph: SpatialGraph, options?: WalkEdgesOptions, prune?: (step: Step) => boolean) => {
+  const steps: Step[] = [];
+  graph.walkEdges((edge, from, to, depth) => {
+    expect(edge).toBeInstanceOf(SpatialEdge);
+    expect(graph.getEdgeBetween(from, to)?.endpoints).toEqual(edge.endpoints);
+    const step: Step = [from.point, to.point, depth];
+    steps.push(step);
+    return prune?.(step);
+  }, options);
+  return steps;
+};
+
+describe('walkEdges', () => {
+  it('visits every edge once in left-turn order, component by component', () => {
+    const graph = square();
+    expect(walk(graph)).toEqual([
+      [[0, 0], [1, 0], 0],
+      [[1, 0], [2, 0], 1],
+      [[1, 0], [1, 1], 1],
+      [[1, 1], [0, 1], 2],
+      [[0, 1], [0, 0], 3],
+      [[10, 0], [11, 0], 0],
+    ]);
+    expect(graph.getConnectedComponents().map((component) => component[0]!.point)).toEqual([
+      [0, 0],
+      [10, 0],
+      [99, 99],
+    ]);
+  });
+
+  it('matches a stack walk over getNeighborsByLeftTurn and getEdgeBetween', () => {
+    // Grid with diagonals, a crossing chord and an overlapping collinear edge, so turns and ties
+    // (equal turns keep adjacency order) both matter.
+    const graph = new SpatialGraph();
+    for (let x = 0; x < 4; x++) {
+      for (let y = 0; y < 4; y++) {
+        graph.addEdge([
+          [x, y],
+          [x + 1, y],
+        ]);
+        graph.addEdge([
+          [x, y],
+          [x, y + 1],
+        ]);
+        if ((x + y) % 2 === 0) {
+          graph.addEdge([
+            [x, y],
+            [x + 1, y + 1],
+          ]);
+        }
+      }
+    }
+    graph.addEdge([
+      [0, 0],
+      [2, 0.5],
+    ]);
+    graph.addEdge([
+      [1, 1],
+      [3, 1],
+    ]);
+
+    const reference = (start: Point2D, heading: Vector2D): Step[] => {
+      const steps: Step[] = [];
+      const seen = new Set<string>();
+      const stack: Array<[Point2D, Vector2D]> = [[start, heading]];
+      while (stack.length > 0) {
+        const [node, incoming] = stack.at(-1)!;
+        const next = graph.getNeighborsByLeftTurn(node, incoming).find((neighbor) => {
+          const edge = graph.getEdgeBetween(node, neighbor)!;
+          return !seen.has(JSON.stringify(edge.endpoints));
+        });
+        if (!next) {
+          stack.pop();
+          continue;
+        }
+        seen.add(JSON.stringify(graph.getEdgeBetween(node, next)!.endpoints));
+        steps.push([node, next.point, stack.length - 1]);
+        stack.push([next.point, [next.point[0] - node[0], next.point[1] - node[1]]]);
+      }
+      return steps;
+    };
+
+    for (const [start, heading] of [
+      [
+        [0, 0],
+        [1, 0],
+      ],
+      [
+        [2, 2],
+        [0, 1],
+      ],
+      [
+        [4, 4],
+        [-1, -1],
+      ],
+      [
+        [1, 3],
+        [3, -2],
+      ],
+    ] as Array<[Point2D, Vector2D]>) {
+      const steps = walk(graph, { start, heading });
+      expect(steps).toEqual(reference(start, heading));
+      expect(steps).toHaveLength(graph.edgeCount);
+      expect(new Set(steps.map(([a, b]) => JSON.stringify([a, b].sort()))).size).toBe(
+        graph.edgeCount,
+      );
+    }
+  });
+
+  it('starts at the given node and measures the first turn from the heading', () => {
+    const graph = square();
+    expect(walk(graph, { start: [1, 1], heading: [0, -1] })).toEqual([
+      [[1, 1], [1, 0], 0],
+      [[1, 0], [2, 0], 1],
+      [[1, 0], [0, 0], 1],
+      [[0, 0], [0, 1], 2],
+      [[0, 1], [1, 1], 3],
+      [[10, 0], [11, 0], 0],
+    ]);
+  });
+
+  it('accepts snapshot starts and ignores starts outside a component', () => {
+    const graph = square();
+    expect(walk(graph, { start: graph.getNode([11, 0])!, heading: [-1, 0] }).slice(-1)).toEqual([
+      [[11, 0], [10, 0], 0],
+    ]);
+    expect(walk(graph, { start: [50, 50] })).toEqual(walk(graph));
+  });
+
+  it('stops expansion past a node when the callback returns true', () => {
+    const graph = square();
+    const steps = walk(graph, {}, ([, to]) => to[0] === 1 && to[1] === 0);
+    expect(steps).toEqual([
+      [[0, 0], [1, 0], 0],
+      [[0, 0], [0, 1], 0],
+      [[0, 1], [1, 1], 1],
+      [[1, 1], [1, 0], 2],
+      [[10, 0], [11, 0], 0],
+    ]);
+    expect(steps).toHaveLength(graph.edgeCount - 1); // [1, 0] -> [2, 0] is only reachable past [1, 0].
+  });
+
+  it('makes no visits without edges and validates inputs', () => {
+    const graph = new SpatialGraph();
+    const unexpected: WalkEdgesCallback = () => {
+      throw new Error('Unexpected visit');
+    };
+    graph.walkEdges(unexpected);
+    graph.addNode([1, 1]);
+    graph.walkEdges(unexpected, { start: [1, 1] });
+    expect(() => graph.walkEdges(null as unknown as WalkEdgesCallback)).toThrow(
+      /callback must be a function/,
+    );
+    expect(() => graph.walkEdges(unexpected, { heading: [0, 0] })).toThrow(/nonzero/);
+    expect(() => graph.walkEdges(unexpected, { heading: [NaN, 0] })).toThrow(/finite/);
+    expect(() => graph.walkEdges(unexpected, { start: [Infinity, 0] })).toThrow(/finite/);
+  });
+
+  it('rejects callback mutation/reentrancy and releases the guard after failure', () => {
+    const graph = square();
+    const before = graph.export();
+    const revision = graph.revision;
+    expect(() =>
+      graph.walkEdges(() => {
+        graph.removeEdge([
+          [0, 0],
+          [1, 0],
+        ]);
+      }),
+    ).toThrow(/graph callback/);
+    expect(() =>
+      graph.walkEdges(() => {
+        graph.walkEdges(() => {});
+      }),
+    ).toThrow(/graph callback/);
+    expect(() =>
+      graph.walkEdges(() => {
+        throw new Error('Visitor failed');
+      }),
+    ).toThrow('Visitor failed');
+    expect(graph.export()).toEqual(before);
+    expect(graph.revision).toBe(revision);
+    expect(walk(graph)).toHaveLength(graph.edgeCount);
+  });
 });

@@ -29,6 +29,26 @@ export type TraversalCallback<N extends object = NodeAttributes> = (
   node: SpatialNode<N>,
   depth: number,
 ) => boolean | void;
+/**
+ * Synchronous edge-walk visitor. `from` and `to` give the walking direction; `depth` counts edges
+ * on the current walk before this one. True stops expansion past `to`, not the whole walk.
+ */
+export type WalkEdgesCallback<
+  N extends object = NodeAttributes,
+  E extends object = EdgeAttributes,
+> = (
+  edge: SpatialEdge<N, E>,
+  from: SpatialNode<N>,
+  to: SpatialNode<N>,
+  depth: number,
+) => boolean | void;
+/** Where a left-turn edge walk starts and which direction its first turn is measured from. */
+export interface WalkEdgesOptions<N extends object = NodeAttributes> {
+  /** Start of the walk in its component; missing starts and other components use their first node. */
+  start?: NodeInput<N>;
+  /** Nonzero incoming direction for the first turn; defaults to [1, 0]. */
+  heading?: Vector2D;
+}
 export type EdgeInput<N extends object = NodeAttributes, E extends object = EdgeAttributes> =
   | Segment2D
   | SpatialEdge<N, E>;
