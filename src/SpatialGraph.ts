@@ -31,7 +31,7 @@ import {
 } from './utils/geometry.js';
 import { projectPoint } from './utils/projection.js';
 import { intersectSegments } from './utils/intersection.js';
-import { decompose } from './algorithms/traversal.js';
+import { decompose, leftTurnNeighbors, walkLeftTurn } from './algorithms/traversal.js';
 import { shortestPath } from './algorithms/routing.js';
 import { PathAlgorithm } from './types.js';
 import { nearestKey } from './algorithms/nearest.js';
@@ -75,6 +75,8 @@ import type {
   SplitResult,
   Vector2D,
   TraversalCallback,
+  WalkEdgesCallback,
+  WalkEdgesOptions,
 } from './types.js';
 
 const VIRTUAL_SOURCE_KEY = '@from';
@@ -1296,13 +1298,16 @@ export class SpatialGraph<N extends object = NodeAttributes, E extends object = 
    * @throws For invalid/zero direction.
    */
   getNeighborsByLeftTurn(node: NodeInput<N>, incoming: Vector2D): SpatialNode<N>[] {
-    const turn = this.leftTurn(node, incoming);
+    validateDirection(incoming);
+    const key = this.keyOf(node);
 
-    if (!turn) {
+    if (!this.#graph.hasNode(key)) {
       return [];
     }
 
-    return this.getNeighbors(turn.center).sort((a, b) => turn.of(a) - turn.of(b));
+    return leftTurnNeighbors(this.#graph, key, incoming, this.storedPoint).map((neighbor) =>
+      this.nodeSnapshot(neighbor),
+    );
   }
 
   /**
@@ -1311,38 +1316,56 @@ export class SpatialGraph<N extends object = NodeAttributes, E extends object = 
    * @throws For invalid/zero direction or invalid coordinates/options.
    */
   getEdgesByLeftTurn(node: NodeInput<N>, incoming: Vector2D): SpatialEdge<N, E>[] {
-    const turn = this.leftTurn(node, incoming);
+    validateDirection(incoming);
+    const key = this.keyOf(node);
 
-    if (!turn) {
+    if (!this.#graph.hasNode(key)) {
       return [];
     }
 
-    const { center } = turn;
-    return this.getIncidentEdges(center).sort(
-      (a, b) => turn.of(a.otherEnd(center)!) - turn.of(b.otherEnd(center)!),
+    const cache = new Map<string, SpatialNode<N>>();
+    return leftTurnNeighbors(this.#graph, key, incoming, this.storedPoint).map((neighbor) =>
+      this.edgeSnapshot(this.#graph.edge(key, neighbor)!, cache),
     );
   }
 
-  private leftTurn(node: NodeInput<N>, incoming: Vector2D) {
-    canonicalPoint(incoming, null);
-    if (Math.hypot(...incoming) === 0) {
-      throw new Error('Incoming direction must be nonzero; pass a direction vector.');
-    }
+  private storedPoint = (key: string): Point2D => pointOf(this.#graph.getNodeAttributes(key));
 
-    const center = this.getNode(node);
+  /**
+   * Depth-first walk visiting each edge once, taking the first unvisited edge in
+   * `getNeighborsByLeftTurn` order at every node. Components follow `getConnectedComponents()`;
+   * each starts at `options.start` when it is in that component, otherwise at its first node.
+   * The first turn is measured from `options.heading` (default `[1, 0]`), later turns from the
+   * walking direction. Returning true stops expansion past `to`; edges reachable only through it
+   * are not visited. No visits for a graph without edges.
+   * @throws For an invalid callback, start or zero heading, callback failure, or mutation/nested
+   * traversal in callbacks.
+   */
+  walkEdges(callback: WalkEdgesCallback<N, E>, options: WalkEdgesOptions<N> = {}): void {
+    this.guarded(() => {
+      if (typeof callback !== 'function') {
+        throw new TypeError(
+          'Walk callback must be a function; pass (edge, from, to, depth) => { ... }.',
+        );
+      }
+      const heading = options.heading ?? [1, 0];
+      validateDirection(heading);
+      const start = options.start === undefined ? undefined : this.keyOf(options.start);
+      const cache = new Map<string, SpatialNode<N>>();
+      const visited = new Set<string>();
+      const visit = (edge: string, from: string, to: string, depth: number) =>
+        callback(
+          this.edgeSnapshot(edge, cache),
+          this.nodeSnapshot(from, cache),
+          this.nodeSnapshot(to, cache),
+          depth,
+        );
 
-    if (!center) {
-      return null;
-    }
-
-    const heading = Math.atan2(incoming[1], incoming[0]);
-
-    const of = (neighbor: SpatialNode<N>) => {
-      const v = vector(center.point, neighbor.point);
-      return (Math.atan2(v[1], v[0]) - heading + 2 * Math.PI) % (2 * Math.PI);
-    };
-
-    return { center, of };
+      for (const component of connectedComponents(this.#graph)) {
+        const root = start !== undefined && component.includes(start) ? start : component[0]!;
+        walkLeftTurn(this.#graph, root, heading, visited, this.storedPoint, visit);
+      }
+    });
   }
 
   /**
@@ -2152,5 +2175,12 @@ export class SpatialGraph<N extends object = NodeAttributes, E extends object = 
     }
     graph.addEdges(records);
     return graph;
+  }
+}
+
+function validateDirection(direction: Vector2D): void {
+  canonicalPoint(direction, null);
+  if (Math.hypot(...direction) === 0) {
+    throw new Error('Incoming direction must be nonzero; pass a direction vector.');
   }
 }
