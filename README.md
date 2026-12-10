@@ -270,6 +270,46 @@ graph, a projection may round off its segment and `splitEdge` will throw before
 mutation. See [precision.ts](examples/precision.ts). Index entries update with
 every geometry mutation; metadata edits leave them unchanged.
 
+**Nearest edge with snapping options**
+
+<!-- example: nearest-edge.ts -->
+
+```ts
+import { SpatialGraph } from '@flatten-js/spatial-graph';
+
+// Snap a dragged node onto another edge, ignoring its own edges and endpoint hits.
+const graph = new SpatialGraph<{}, { layer?: string }>();
+const dragged = graph.addNode([5, 1]);
+graph.addEdge([dragged.point, [5, 10]]);
+graph.addEdge(
+  [
+    [0, 0],
+    [10, 0],
+  ],
+  { layer: 'walls' },
+);
+const snap = graph.findNearestEdge(dragged.point, {
+  excludeNodes: [dragged],
+  maxDistance: 2,
+  endpointTolerance: 0.5,
+  filter: (edge) => edge.attributes.layer === 'walls',
+});
+```
+
+Here `snap.point` is `[5, 0]`; without `excludeNodes`, the dragged node's own edge
+would win at distance zero. An edge must pass every option. `excludeNodes` skips
+edges incident to those nodes and `excludeEdges` skips segments in either
+orientation; both accept coordinates or snapshots, use the graph's canonical
+precision and ignore absent entries. `maxDistance` is inclusive: nothing that close
+returns `null`. `endpointTolerance` rejects a projection at or within that distance
+of either endpoint, so the caller can snap to the node with `findNearestNode`
+instead; `0` rejects exact endpoint projections only. `filter` receives edge
+snapshots synchronously under the mutation guard, and only for candidates that
+pass the other options and would be the nearest so far. The index stops at the
+best accepted distance, so rejected edges do not cost a full scan. `{ scan: true }`
+applies the same options to the reference scan. Invalid options throw before the
+search. See [nearest-edge.ts](examples/nearest-edge.ts).
+
 **Nearest node with exclusions (2.0.1)**
 
 <!-- example: nearest-node.ts -->
@@ -293,8 +333,8 @@ remain exact and invalid coordinates/exclusions throw without changing the graph
 
 Node lookup uses `rbush-knn` with an exclusion filter and bounded exact-distance
 refinement to preserve insertion-order ties and extreme-coordinate correctness.
-`{ scan: true }` applies the same exclusions using the reference scan. Exact edge
-queries retain their segment-distance search; nearest bounding boxes are not a
+`{ scan: true }` applies the same exclusions using the reference scan. Edge
+queries keep their exact segment-distance search; nearest bounding boxes are not a
 substitute for nearest segments. See [nearest-node.ts](examples/nearest-node.ts).
 
 **Planarize crossings**

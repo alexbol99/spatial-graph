@@ -428,6 +428,42 @@ return null. Geometry edits update indexes; metadata edits leave them unchanged.
 On a quantized graph, an exact projection may round OFF its edge. splitEdge then
 throws before mutation; use representable on-edge points or an exact policy.
 
+### Nearest edge with snapping options
+
+<!-- example: nearest-edge.ts -->
+
+```ts
+import { SpatialGraph } from '@flatten-js/spatial-graph';
+
+// Snap a dragged node onto another edge, ignoring its own edges and endpoint hits.
+const graph = new SpatialGraph<{}, { layer?: string }>();
+const dragged = graph.addNode([5, 1]);
+graph.addEdge([dragged.point, [5, 10]]);
+graph.addEdge(
+  [
+    [0, 0],
+    [10, 0],
+  ],
+  { layer: 'walls' },
+);
+const snap = graph.findNearestEdge(dragged.point, {
+  excludeNodes: [dragged],
+  maxDistance: 2,
+  endpointTolerance: 0.5,
+  filter: (edge) => edge.attributes.layer === 'walls',
+});
+```
+
+snap.point is [5,0]; without excludeNodes the dragged node's own edge wins at 0.
+An edge must pass every option. excludeNodes skips incident edges; excludeEdges
+matches either orientation; both take coordinates or snapshots at graph precision
+and ignore absent entries. maxDistance is inclusive; nothing that close -> null.
+endpointTolerance rejects projections at/within that distance of either endpoint
+(0 rejects exact endpoint hits), so snap to the node via findNearestNode instead.
+filter gets snapshots under the mutation guard, only for candidates passing the
+other options that would be nearest so far. The index stops at the best accepted
+distance. {scan:true} applies the same options. Invalid options throw first.
+
 ### Nearest node with exclusions (2.0.1)
 
 <!-- example: nearest-node.ts -->
@@ -448,7 +484,7 @@ return null. Exclusions use graph precision; snapshots exclude retained coordina
 not a moving metadata identity. Queries stay exact. Invalid coordinates/exclusions
 throw without mutation. rbush-knn filters indexed candidates; bounded exact-distance
 refinement preserves insertion-order ties and extreme-coordinate correctness.
-{scan:true} is the exclusion-aware reference. Exact edge search is unchanged.
+{scan:true} is the exclusion-aware reference. Edge search stays exact per segment.
 
 ## Connectivity and cleanup
 

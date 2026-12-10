@@ -2,16 +2,22 @@ import type { Point2D, Segment2D } from '../types.js';
 import { distance } from '../utils/geometry.js';
 import { projectPoint } from '../utils/projection.js';
 
-/** Exact scan reference, preserving iteration order for equal-distance ties. */
+/**
+ * Exact scan reference, preserving iteration order for equal-distance ties. accept runs only for
+ * a key that would become the new winner; values beyond limit are never accepted.
+ */
 export function nearestKey(
   keys: Iterable<string>,
   evaluate: (key: string) => number,
+  accept: (key: string) => boolean = () => true,
+  limit = Infinity,
 ): string | null {
   let winner: string | null = null;
-  let best = Infinity;
+  let best = limit;
   for (const key of keys) {
     const value = evaluate(key);
-    if (winner === null || value < best) {
+    const improves = winner === null ? value <= best : value < best;
+    if (improves && accept(key)) {
       winner = key;
       best = value;
     }
