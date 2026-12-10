@@ -1,6 +1,6 @@
 {
   "name": "@flatten-js/spatial-graph",
-  "version": "2.0.1",
+  "version": "2.0.2",
   "description": "Build, query and clean 2D line networks: points as nodes, segments as edges. Shortest paths, nearest-edge snapping, edge splitting, merging and network analysis, on graphology and @flatten-js/core.",
   "keywords": [
     "graph",
@@ -71,7 +71,7 @@
     "check:browser": "node scripts/check-browser.mjs"
   },
   "peerDependencies": {
-    "@flatten-js/core": "^1.6.12"
+    "@flatten-js/core": "^1.7.1"
   },
   "dependencies": {
     "graphology": "^0.26.0",
@@ -84,7 +84,7 @@
   },
   "devDependencies": {
     "@arethetypeswrong/cli": "^0.18.5",
-    "@flatten-js/core": "^1.6.12",
+    "@flatten-js/core": "^1.7.1",
     "@types/node": "^24.0.0",
     "@types/rbush": "^4.0.0",
     "esbuild": "^0.28.2",
