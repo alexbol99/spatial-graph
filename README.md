@@ -1,5 +1,7 @@
 # @flatten-js/spatial-graph
 
+[![npm version](https://img.shields.io/npm/v/@flatten-js/spatial-graph.svg)](https://www.npmjs.com/package/@flatten-js/spatial-graph)
+
 A 2D graph for routing, drawings, and line networks. Crossings become connected
 nodes only when you explicitly split edges, insert with `addPolyline()` or call
 `planarize()`. Nodes occupy canonical `[x, y]` coordinates; edges are straight
