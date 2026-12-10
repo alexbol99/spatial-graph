@@ -6,7 +6,9 @@ nodes only when you explicitly split edges, insert with `addPolyline()` or call
 segments. SpatialGraph owns a private Graphology graph and mutable RBush indexes.
 Queries return immutable `SpatialNode` and `SpatialEdge` snapshots.
 
-This guide describes the breaking 2.0 API. Check the installed package version
+This guide describes the 2.x API: the breaking 2.0 redesign plus additive 2.1
+features (incident edges and edge walks, snapping options, `addPolyline`,
+`snapPoint`, and `pruneIsolated` removals). Check the installed package version
 before applying these recipes to a 1.x project; see the migration section below.
 
 ## Agent and documentation entry points
@@ -270,7 +272,7 @@ graph, a projection may round off its segment and `splitEdge` will throw before
 mutation. See [precision.ts](examples/precision.ts). Index entries update with
 every geometry mutation; metadata edits leave them unchanged.
 
-**Nearest edge with snapping options**
+**Nearest edge with snapping options (2.1)**
 
 <!-- example: nearest-edge.ts -->
 
@@ -337,7 +339,7 @@ refinement to preserve insertion-order ties and extreme-coordinate correctness.
 queries keep their exact segment-distance search; nearest bounding boxes are not a
 substitute for nearest segments. See [nearest-node.ts](examples/nearest-node.ts).
 
-**Draw a stroke (locally noded)**
+**Draw a stroke (locally noded) (2.1)**
 
 <!-- example: draw-stroke.ts -->
 
@@ -388,7 +390,7 @@ its edge throws before mutation. Pieces bent by merged contacts are noded again
 exactly against each other and nearby edges, so the stroke leaves no crossing for
 `planarize()`. See [draw-stroke.ts](examples/draw-stroke.ts).
 
-**Drop a dragged node with snapping**
+**Drop a dragged node with snapping (2.1)**
 
 <!-- example: drop-node.ts -->
 
@@ -604,7 +606,7 @@ graph.dfs(() => {
 });
 ```
 
-## Walking edges
+## Walking edges (2.1)
 
 `getIncidentEdges(node)` returns the edges that meet at a node, in the same
 Graphology adjacency order as `getNeighbors(node)`, and `[]` for a missing node.
@@ -758,7 +760,8 @@ a component differs from the previous BFS traversal; do not use it as a route.
 
 Missing node/edge geometry and metadata queries return `null`; neighbor queries
 return `[]` and membership predicates return `false`. Single removals return
-`false` when absent; batch removals return a count, including `0`. Missing graph
+`false` when absent; batch removals return a count, including `0`, or a
+`RemovalReport` (`{ removed, pruned }`) with `pruneIsolated: true`. Missing graph
 attributes return `undefined`. Edit methods such as split/join/move return reports,
 not elements; `addEdge` returns a discriminated insertion result. Invalid
 coordinates, options, off-edge splits and missing move sources throw actionable errors before mutation. `nodeCount`, `edgeCount`, and

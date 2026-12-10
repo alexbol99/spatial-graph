@@ -3,8 +3,9 @@
 Guidance for AI coding agents working in this repository. For agents *using* the
 package in another project, see [llms.txt](llms.txt).
 `CLAUDE.md` imports this file; keep contributor instructions here rather than
-maintaining a second copy. The current checkout implements the breaking 2.0 API,
-with package version `2.0.2`. Check npm/release status when discussing publication.
+maintaining a second copy. The current checkout implements the 2.x API (the breaking 2.0
+redesign plus the additive 2.1 features), with package version `2.1.0`. Check
+npm/release status when discussing publication.
 
 ## What this is
 
@@ -63,6 +64,13 @@ local repository. Do not enforce fixed timing thresholds in correctness tests.
   receive `(SpatialNode, depth)` and run under the callback mutation guard.
   Returning true prunes node expansion, not the entire traversal. Missing starts
   make no visits; avoid exposing direction modes for this undirected graph.
+- `walkEdges` is local (`src/algorithms/traversal.ts`), not graphology-traversal:
+  an edge-once depth-first walk that takes the first unvisited edge in left-turn
+  order (`getEdgesByLeftTurn`). Keep it consistent with `getIncidentEdges` and
+  `SpatialEdge.otherEnd`, which compare stored positions, not keys.
+- Snapping (`findNearestEdge` options, `moveNode` with `snapTolerance`, `snapPoint`,
+  `addPolyline` vertex snapping) commits each user edit as one revision and reports
+  splits/merges; `snapPoint` never mutates. Snap policy stays caller-supplied.
 - Constructor and static import metadata schemas are defaulted or supplied
   explicitly. Keep `NoInfer` on their option arguments so coordinate policies
   cannot be inferred as required node attributes. Check ESM and CJS declarations.
@@ -76,7 +84,7 @@ local repository. Do not enforce fixed timing thresholds in correctness tests.
   are the default; `coordinatePrecision: 0` opts into the old integer grid.
 - Missing node/edge geometry and metadata queries return `null`; neighbor queries
   return `[]` and membership returns `false`. Single removals return `false` when
-  absent; batch removals return counts. Missing graph attributes return `undefined`.
+  absent; batch removals return counts, or a `RemovalReport` with `pruneIsolated: true`. Missing graph attributes return `undefined`.
   Insertions and structural edits have explicit result/report types; inspect them.
   Invalid input throws before mutation. Geometry edits update private RBush indexes;
   metadata edits leave indexes unchanged. Snapshots copy/freeze top-level data and coordinates.
