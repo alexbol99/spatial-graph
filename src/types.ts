@@ -202,3 +202,32 @@ export interface GeoJSONCollection {
   type: 'FeatureCollection';
   features: GeoJSONFeature[];
 }
+/** Stroke insertion options; required edge fields require attributes. */
+export type PolylineOptions<E extends object = EdgeAttributes> = {
+  /** Snap and contact radius; values below the graph positionTolerance use that instead. */
+  tolerance: number;
+  /** Add a closing run from the last vertex back to the first. */
+  closed?: boolean;
+} & ({} extends E ? { attributes?: E } : { attributes: E });
+export interface PolylineSplit<
+  N extends object = NodeAttributes,
+  E extends object = EdgeAttributes,
+> {
+  /** The pre-existing edge as it was before the call. */
+  readonly removed: SpatialEdge<N, E>;
+  /** Its current pieces, ordered from the removed edge's first endpoint. */
+  readonly edges: readonly SpatialEdge<N, E>[];
+}
+export interface PolylineInsertResult<
+  N extends object = NodeAttributes,
+  E extends object = EdgeAttributes,
+> {
+  /** Edges this call added, in stroke order; runs along existing edges reuse them. */
+  readonly edges: SpatialEdge<N, E>[];
+  /** Pre-existing edges this call split. */
+  readonly splits: PolylineSplit<N, E>[];
+  /** Distinct nodes where the stroke meets the pre-existing network. */
+  readonly joins: number;
+  /** Runs skipped because both ends snapped to the same node. */
+  readonly collapsed: number;
+}

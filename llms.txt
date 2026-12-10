@@ -70,8 +70,8 @@ if (node && edge) {
 - Classification: isolated=degree 0, stub=1, intermediate=straight degree 2,
   corner=bent degree 2, junction=3+. straightAngleToleranceDeg defaults to 1e-7
   degrees; positionTolerance defaults to 1e-9 graph units. Neither changes equality.
-- Geometry crossings do not automatically create connectivity; call planarize()
-  or splitEdge() to create the nodes. No faces or native curved edges are exposed.
+- Geometry crossings do not automatically create connectivity; call planarize(),
+  splitEdge(), or insert strokes with addPolyline() to create the nodes. No faces or native curved edges are exposed.
 
 ## Metadata and result shapes
 
@@ -125,6 +125,7 @@ getGraphAttribute/setGraphAttribute/getGraphAttributes/replaceGraphAttributes.
 | addNode | Snapshot; upserts supplied metadata |
 | addEdge | {status: 'added' or 'existing', edge, endpoints}, or {status: 'collapsed', edge: null, endpoints} |
 | addEdges | {results, added, existing, collapsed}; results follow input order |
+| addPolyline | {edges, splits, joins, collapsed}; one revision; throws before mutation |
 | moveNode/moveNodes/mergeNodeInto | MutationReport, not the moved node |
 | splitEdge/joinNode/collapseDegree2Node | Report with changed/reason and resulting elements |
 | mergeNodeAttributes/mergeEdgeAttributes | Updated snapshot or null; never creates an element |
@@ -292,6 +293,52 @@ ties follow insertion order. {scan: true} selects the reference. Empty graphs
 return null. Geometry edits update indexes; metadata edits leave them unchanged.
 On a quantized graph, an exact projection may round OFF its edge. splitEdge then
 throws before mutation; use representable on-edge points or an exact policy.
+
+### Draw a stroke (locally noded)
+
+<!-- example: draw-stroke.ts -->
+
+```ts
+import { SpatialGraph } from '@flatten-js/spatial-graph';
+
+// Draw a stroke into an existing network: only the edges it touches are split.
+const graph = new SpatialGraph<{}, { layer: string }>();
+graph.addEdge(
+  [
+    [0, 0],
+    [10, 0],
+  ],
+  { layer: 'base' },
+);
+graph.addEdge(
+  [
+    [0, 50],
+    [10, 60],
+  ],
+  { layer: 'base' },
+); // far away and crossing nothing: never touched
+const revision = graph.revision;
+const result = graph.addPolyline(
+  [
+    [0.2, 0.1], // within tolerance of node [0, 0]: snaps to it
+    [5, 5],
+    [5, -5], // the run crosses the base edge at [5, 0]
+  ],
+  { tolerance: 0.5, attributes: { layer: 'sketch' } },
+);
+```
+
+addPolyline(points, {tolerance, attributes?, closed?}) is one transaction and one
+revision; edges out of the stroke's reach are untouched (planarize() is global).
+Vertices snap to the nearest node within tolerance, else onto the nearest edge
+(near an edge end: that end). Runs split where they cross or touch existing edges,
+existing nodes and earlier runs of the same stroke; nearby crossings share one
+node, so existing edges may bend by up to tolerance. Collinear overlaps reuse the
+existing edge and its attributes. Result: edges (added, stroke order), splits
+({removed snapshot, edges: current pieces} for copying caller metadata), joins
+(distinct contact nodes with the pre-existing network), collapsed (skipped runs).
+Quantized contacts rounding beyond tolerance throw before mutation. Large
+tolerances can bend pieces across edges the run missed; planarize() if needed.
 
 ### Nearest node with exclusions (2.0.1)
 

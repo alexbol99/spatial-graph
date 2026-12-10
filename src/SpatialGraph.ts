@@ -11,7 +11,7 @@ import { canonicalPoint, pointKey, validatePrecision, parseKey } from './interna
 import { createStorage, edgeSnapshot, nodeSnapshot } from './internal/storage.js';
 import type { StoredEdge, StoredNode } from './internal/storage.js';
 import { emptyPlan, mergeData, planMoves } from './internal/mutations.js';
-import type { MutationPlan } from './internal/mutations.js';
+import type { MutationPlan, PlannedEdge } from './internal/mutations.js';
 import { SpatialIndex, bounds } from './internal/spatialIndex.js';
 import { toGraphology as detachedGraphology } from './adapters/graphology.js';
 import { SpatialNode } from './SpatialNode.js';
@@ -64,6 +64,8 @@ import type {
   PathOptions,
   PlanarizeResult,
   Point2D,
+  PolylineInsertResult,
+  PolylineOptions,
   RouteResult,
   Segment2D,
   SpatialGraphConfig,
@@ -564,6 +566,347 @@ export class SpatialGraph<N extends object = NodeAttributes, E extends object = 
    */
   addEdges(records: readonly EdgeRecord<E>[]): BatchInsertResult<N, E> {
     return this.guarded(() => this.insert(records));
+  }
+
+  /**
+   * Insert a stroke noded locally against the current network in one transaction and one
+   * revision. Each vertex snaps to the nearest node within `tolerance`, else onto the nearest
+   * edge within it (splitting that edge; projections within tolerance of an edge end snap to that
+   * end node). Each run is then split where it crosses or touches existing edges, nodes and its
+   * own earlier runs. Crossings within tolerance of a run end or of each other merge into one
+   * node, so existing edges may bend by up to `tolerance`. Collinear overlaps reuse the existing
+   * edge and keep its attributes; edges outside the stroke's reach are never touched. A tolerance
+   * that is large next to nearby features can bend pieces across edges the original run missed;
+   * planarize() remains the global pass.
+   * @throws Before mutation for fewer than two points, invalid coordinates, tolerance or
+   * attributes, or when a snapped point rounds farther than `tolerance` off its edge.
+   */
+  addPolyline(points: readonly Point2D[], options: PolylineOptions<E>): PolylineInsertResult<N, E> {
+    return this.guarded(() => {
+      if (!Array.isArray(points) || points.length < 2) {
+        throw new RangeError('A polyline needs at least two points; use addNode for one point.');
+      }
+      if (options === null || typeof options !== 'object') {
+        throw new TypeError('addPolyline options must be an object with a tolerance.');
+      }
+      validateTolerance(options.tolerance);
+      if (options.closed !== undefined && typeof options.closed !== 'boolean') {
+        throw new TypeError('closed must be a boolean.');
+      }
+      for (const point of points) {
+        this.canonical(point);
+      }
+
+      const attributes = this.cloneEdge((options.attributes ?? {}) as E);
+      const tolerance = Math.max(options.tolerance, this.positionTolerance);
+      const registry = new Map<string, Point2D>();
+      const edgeCuts = new Map<string, Point2D[]>();
+      const runs: Array<Segment2D | null> = [];
+      const runCuts: Point2D[][] = [];
+
+      const register = (point: Point2D): Point2D => {
+        const key = pointKey(point);
+        const known = registry.get(key);
+
+        if (known) {
+          return known;
+        }
+        registry.set(key, point);
+        return point;
+      };
+
+      const nearestRegistered = (point: Point2D): Point2D | null => {
+        let best: Point2D | null = null;
+        let bestDistance = Infinity;
+
+        for (const candidate of registry.values()) {
+          const d = distance(point, candidate);
+
+          if (d <= tolerance && d < bestDistance) {
+            best = candidate;
+            bestDistance = d;
+          }
+        }
+        return best;
+      };
+
+      const existingNode = (point: Point2D): Point2D | null => {
+        const key = this.getNodeKey(point);
+        return this.#graph.hasNode(key) ? pointOf(this.#graph.getNodeAttributes(key)) : null;
+      };
+
+      const onSegments = (raw: Point2D, segments: readonly Segment2D[]): Point2D => {
+        const point = freezePoint(this.canonical(raw));
+
+        if (segments.some((segment) => projectPoint(point, segment).distance > tolerance)) {
+          throw new Error(
+            'A polyline contact rounds off its edge; increase tolerance or coordinatePrecision.',
+          );
+        }
+        return point;
+      };
+
+      // Existing nodes keep their identity; other contacts merge into stroke points nearby.
+      const resolve = (raw: Point2D, segments: readonly Segment2D[]): Point2D =>
+        register(existingNode(raw) ?? nearestRegistered(raw) ?? onSegments(raw, segments));
+
+      const edgeCutList = (key: string): Point2D[] => {
+        const list = edgeCuts.get(key) ?? [];
+        edgeCuts.set(key, list);
+        return list;
+      };
+
+      // A contact cuts a segment only where it lies on it within tolerance.
+      const cutOn = (segment: Segment2D, cuts: Point2D[], point: Point2D): void => {
+        if (projectPoint(point, segment).distance <= tolerance) {
+          cuts.push(point);
+        }
+      };
+
+      const nodesNear = (box: Segment2D) =>
+        this.#nodeIndex
+          .search(bounds(box, tolerance))
+          .map((key) => pointOf(this.#graph.getNodeAttributes(key)));
+
+      // 1. Snap vertices: nodes win over edges; edge hits near an end snap to that end.
+      const vertices: Point2D[] = [];
+      for (const raw of points) {
+        let node: Point2D | null = null;
+        let best = Infinity;
+
+        for (const candidate of [...nodesNear([raw, raw]), ...registry.values()]) {
+          const d = distance(raw, candidate);
+
+          if (d <= tolerance && d < best) {
+            node = candidate;
+            best = d;
+          }
+        }
+        if (!node) {
+          const candidates = [
+            ...this.#edgeIndex
+              .search(bounds([raw, raw], tolerance))
+              .map((key) => ({ segment: this.segment(key), cuts: () => edgeCutList(key) })),
+            ...runs.flatMap((run, index) =>
+              run ? [{ segment: run, cuts: () => runCuts[index]! }] : [],
+            ),
+          ]
+            .map((candidate) => ({
+              ...candidate,
+              projection: projectPoint(raw, candidate.segment),
+            }))
+            .filter(({ projection }) => projection.distance <= tolerance);
+          const hit = candidates.reduce<(typeof candidates)[number] | null>(
+            (best, candidate) =>
+              !best || candidate.projection.distance < best.projection.distance ? candidate : best,
+            null,
+          );
+
+          if (hit) {
+            const projected = hit.projection.point;
+            const end = hit.segment.find((point) => distance(point, projected) <= tolerance);
+            node = register(end ?? existingNode(projected) ?? onSegments(projected, [hit.segment]));
+            hit.cuts().push(node);
+          }
+        }
+        const vertex = register(node ?? existingNode(raw) ?? freezePoint(this.canonical(raw)));
+        if (vertices.length) {
+          const start = vertices.at(-1)!;
+          const collapsed = pointKey(start) === pointKey(vertex);
+          runs.push(collapsed ? null : [start, vertex]);
+          runCuts.push([]);
+        }
+        vertices.push(vertex);
+      }
+      if (options.closed && pointKey(vertices[0]!) !== pointKey(vertices.at(-1)!)) {
+        runs.push([vertices.at(-1)!, vertices[0]!]);
+        runCuts.push([]);
+      }
+
+      // 2. Node each run against existing edges and nodes, then against earlier runs.
+      runs.forEach((run, index) => {
+        if (!run) {
+          return;
+        }
+
+        const contacts = (other: Segment2D) => {
+          const result = intersectSegments(run, other, tolerance);
+
+          if (result.type === 'none') {
+            return [];
+          }
+          return (result.type === 'point' ? [result.point] : [...result.endpoints]).map((raw) =>
+            resolve(raw, [run, other]),
+          );
+        };
+
+        for (const key of this.#edgeIndex.search(bounds(run, tolerance))) {
+          const other = this.segment(key);
+
+          for (const point of contacts(other)) {
+            cutOn(other, edgeCutList(key), point);
+            cutOn(run, runCuts[index]!, point);
+          }
+        }
+        for (const point of nodesNear(run)) {
+          if (
+            projectPoint(point, run).distance <= tolerance &&
+            run.every((end) => distance(end, point) > tolerance)
+          ) {
+            runCuts[index]!.push(register(point));
+          }
+        }
+        for (let earlier = 0; earlier < index; earlier++) {
+          const other = runs[earlier];
+
+          if (other) {
+            for (const point of contacts(other)) {
+              cutOn(other, runCuts[earlier]!, point);
+              cutOn(run, runCuts[index]!, point);
+            }
+          }
+        }
+      });
+
+      // Stroke points within tolerance of a segment's interior cut it too, so coincident runs
+      // and edges share every node.
+      for (const point of registry.values()) {
+        const inside = (segment: Segment2D) =>
+          segment.every((end) => distance(end, point) > tolerance);
+
+        for (const key of this.#edgeIndex.search(bounds([point, point], tolerance))) {
+          const segment = this.segment(key);
+
+          if (inside(segment)) {
+            cutOn(segment, edgeCutList(key), point);
+          }
+        }
+        runs.forEach((run, index) => {
+          if (run && inside(run)) {
+            cutOn(run, runCuts[index]!, point);
+          }
+        });
+      }
+
+      // 3. Plan the split pieces of existing edges, then the stroke's pieces.
+      const pieces = (segment: Segment2D, cuts: readonly Point2D[]): Segment2D[] => {
+        const unique = new Map([...segment, ...cuts].map((point) => [pointKey(point), point]));
+        const ordered = [...unique.values()].sort(
+          (a, b) => projectPoint(a, segment).t - projectPoint(b, segment).t,
+        );
+        const startKey = pointKey(segment[0]);
+        const endKey = pointKey(segment[1]);
+        const inner = ordered.filter((p) => ![startKey, endKey].includes(pointKey(p)));
+        const sequence = [segment[0], ...inner, segment[1]];
+        return sequence.slice(1).map((point, i): Segment2D => [sequence[i]!, point]);
+      };
+
+      const plan = emptyPlan<N, E>();
+      const removed = new Set<string>();
+      const planned = new Map<string, PlannedEdge<E> & { endpoints: Segment2D }>();
+      const splits: Array<{ key: string; removed: SpatialEdge<N, E>; parts: Segment2D[] }> = [];
+      const splitNodes = new Set<string>();
+
+      const stored = (source: string, target: string): string | undefined => {
+        if (!this.#graph.hasNode(source) || !this.#graph.hasNode(target)) {
+          return undefined;
+        }
+        const key = this.#graph.edge(source, target);
+        return key !== undefined && !removed.has(key) ? key : undefined;
+      };
+
+      const sortedEdges = [...edgeCuts.keys()].sort(compareKeys);
+      for (const key of sortedEdges) {
+        const parts = pieces(this.segment(key), edgeCuts.get(key)!);
+
+        if (parts.length > 1) {
+          removed.add(key);
+          splits.push({ key, removed: this.edgeSnapshot(key), parts });
+          for (const part of parts.slice(1)) {
+            splitNodes.add(pointKey(part[0]));
+          }
+        }
+      }
+      for (const { key, parts } of splits) {
+        const data = this.#graph.getEdgeAttributes(key).data;
+
+        for (const part of parts) {
+          validateSegment(part);
+          const [source, target] = part.map(pointKey) as [string, string];
+          const pair = pairKey(source, target);
+          const existing = stored(source, target);
+
+          const winner =
+            planned.get(pair)?.data ??
+            (existing === undefined ? undefined : this.#graph.getEdgeAttributes(existing).data);
+          const incoming = this.cloneEdge(data);
+          planned.set(pair, {
+            key: existing,
+            source,
+            target,
+            data: winner === undefined ? incoming : mergeData(winner, incoming),
+            endpoints: part,
+          });
+        }
+      }
+
+      const added: Segment2D[] = [];
+      const strokeNodes = new Set<string>();
+      runs.forEach((run, index) => {
+        if (!run) {
+          return;
+        }
+        for (const part of pieces(run, runCuts[index]!)) {
+          const [source, target] = part.map(pointKey) as [string, string];
+          const pair = pairKey(source, target);
+          strokeNodes.add(source);
+          strokeNodes.add(target);
+
+          if (source === target || planned.has(pair) || stored(source, target) !== undefined) {
+            continue;
+          }
+          validateSegment(part);
+          planned.set(pair, {
+            source,
+            target,
+            data: this.cloneEdge(attributes),
+            endpoints: part,
+          });
+          added.push(part);
+        }
+      });
+
+      for (const { endpoints } of planned.values()) {
+        for (const point of endpoints) {
+          const key = pointKey(point);
+
+          if (!this.#graph.hasNode(key) && !plan.nodes.has(key)) {
+            plan.nodes.set(key, { x: point[0], y: point[1], data: this.newNodeData() });
+          }
+        }
+      }
+      const joins = [...strokeNodes].filter(
+        (key) => splitNodes.has(key) || this.#graph.hasNode(key),
+      ).length;
+      plan.removeEdges = [...removed];
+      plan.edges = [...planned.values()].map(({ key, source, target, data }) => ({
+        key,
+        source,
+        target,
+        data,
+      }));
+      this.apply(plan);
+
+      return {
+        edges: added.map((part) => this.getEdge(part)!),
+        splits: splits.map(({ removed: edge, parts }) => ({
+          removed: edge,
+          edges: parts.map((part) => this.getEdge(part)!),
+        })),
+        joins,
+        collapsed: runs.filter((run) => run === null).length,
+      };
+    });
   }
 
   /** Current edge by endpoints; null when absent. @throws For invalid coordinates/options. */
