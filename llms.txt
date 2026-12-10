@@ -1,4 +1,4 @@
-# @flatten-js/spatial-graph 2.0
+# @flatten-js/spatial-graph 2.x
 
 > A 2D simple undirected Cartesian graph with private Graphology storage and
 > mutable RBush candidate indexes. Nodes are coordinates; edges are straight
@@ -6,8 +6,11 @@
 
 ## Read this first
 
-This file describes the 2.0 API. Inspect the installed package version before
-using these recipes in a 1.x project; 2.0 includes breaking changes.
+This file describes the 2.x API. Inspect the installed package version before
+using these recipes in a 1.x project; 2.0 includes breaking changes. Sections
+marked (2.1) need 2.1.0 or later: getIncidentEdges, SpatialEdge.otherEnd,
+getEdgesByLeftTurn, walkEdges, findNearestEdge options, addPolyline, moveNode
+snapTolerance, snapPoint and pruneIsolated removals.
 
 Install @flatten-js/spatial-graph and its peer @flatten-js/core. ESM and CommonJS
 are supported on Node.js 22+. Import from the package root only. For consumers,
@@ -203,7 +206,7 @@ graph.dfs(() => {
 });
 ```
 
-## Walking edges
+## Walking edges (2.1)
 
 `getIncidentEdges(node)` returns the edges that meet at a node, in the same
 Graphology adjacency order as `getNeighbors(node)`, and `[]` for a missing node.
@@ -432,7 +435,7 @@ return null. Geometry edits update indexes; metadata edits leave them unchanged.
 On a quantized graph, an exact projection may round OFF its edge. splitEdge then
 throws before mutation; use representable on-edge points or an exact policy.
 
-### Nearest edge with snapping options
+### Nearest edge with snapping options (2.1)
 
 <!-- example: nearest-edge.ts -->
 
@@ -468,7 +471,7 @@ filter gets snapshots under the mutation guard, only for candidates passing the
 other options that would be nearest so far. The index stops at the best accepted
 distance. {scan:true} applies the same options. Invalid options throw first.
 
-### Draw a stroke (locally noded)
+### Draw a stroke (locally noded) (2.1)
 
 <!-- example: draw-stroke.ts -->
 
@@ -536,7 +539,7 @@ throw without mutation. rbush-knn filters indexed candidates; bounded exact-dist
 refinement preserves insertion-order ties and extreme-coordinate correctness.
 {scan:true} is the exclusion-aware reference. Edge search stays exact per segment.
 
-### Drop a dragged node with snapping
+### Drop a dragged node with snapping (2.1)
 
 <!-- example: drop-node.ts -->
 
