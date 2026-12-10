@@ -126,6 +126,54 @@ export interface MutationReport {
   collapsedEdges: number;
   mergedEdges: number;
 }
+/** moveNode options: the move conflict policy plus optional snapping. */
+export interface MoveNodeOptions<
+  N extends object = NodeAttributes,
+  E extends object = EdgeAttributes,
+> extends ConflictOptions<N, E> {
+  /**
+   * Snap the target onto a nearby node or edge interior within this finite nonnegative distance,
+   * using the snapPoint rules and ignoring the moving node and its own edges.
+   */
+  snapTolerance?: number;
+}
+/** Result of moveNode: the move report plus where the node ended up. */
+export interface MoveNodeResult<
+  N extends object = NodeAttributes,
+  E extends object = EdgeAttributes,
+> extends MutationReport {
+  /** What the target snapped to; null for a plain move or without snapTolerance. */
+  snapped: 'node' | 'edge' | null;
+  /** The moved node's current snapshot. */
+  node: SpatialNode<N>;
+  /** For an edge snap, the edge that was split, as it was before the call; otherwise null. */
+  splitEdge: SpatialEdge<N, E> | null;
+}
+/** snapPoint options. */
+export interface SnapPointOptions<N extends object = NodeAttributes> {
+  /** Finite nonnegative snap radius; values below positionTolerance use positionTolerance. */
+  tolerance: number;
+  /** Ignore these nodes and edges incident to them; absent entries are ignored. */
+  excludeNodes?: readonly NodeInput<N>[];
+}
+/** Where a point snaps: an existing node, or a point on an edge interior. */
+export type SnapResult<N extends object = NodeAttributes, E extends object = EdgeAttributes> =
+  | {
+      readonly kind: 'node';
+      readonly node: SpatialNode<N>;
+      /** Distance from the query point to the node. */
+      readonly distance: number;
+    }
+  | {
+      readonly kind: 'edge';
+      readonly edge: SpatialEdge<N, E>;
+      /** Canonical point where a split would place the node. */
+      readonly point: Point2D;
+      /** Parameter of `point` along `edge.endpoints`, between 0 and 1. */
+      readonly t: number;
+      /** Distance from the query point to `point`. */
+      readonly distance: number;
+    };
 /** Options for removeNode(s)/removeEdge(s). */
 export interface RemoveOptions {
   /**

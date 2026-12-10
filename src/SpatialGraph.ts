@@ -54,6 +54,8 @@ import type {
   JoinOptions,
   JoinResult,
   LabelInput,
+  MoveNodeOptions,
+  MoveNodeResult,
   MutationReport,
   NearestEdgeOptions,
   NearestEdgeResult,
@@ -71,6 +73,8 @@ import type {
   RemoveOptions,
   RouteResult,
   Segment2D,
+  SnapPointOptions,
+  SnapResult,
   SpatialGraphConfig,
   SpatialGraphJSON,
   SpatialPath,
@@ -1267,43 +1271,160 @@ export class SpatialGraph<N extends object = NodeAttributes, E extends object = 
     moves: readonly (readonly [NodeInput<N>, Point2D])[],
     options: ConflictOptions<N, E> = {},
   ): MutationReport {
-    return this.guarded(() => {
-      const destinations = new Map<string, Point2D>();
-
-      for (const [source, target] of moves) {
-        const key = this.keyOf(source);
-        const point = this.canonical(target);
-
-        if (!this.#graph.hasNode(key)) {
-          throw new Error('Move source does not exist; addNode first or check hasNode.');
-        }
-
-        const previous = destinations.get(key);
-
-        if (previous && pointKey(previous) !== pointKey(point)) {
-          throw new Error('One source has conflicting destinations; provide one target per node.');
-        }
-        destinations.set(key, point);
-      }
-      for (const [key, point] of destinations) {
-        if (key === pointKey(point)) {
-          destinations.delete(key);
-        }
-      }
-
-      const { plan, report } = planMoves(this.#graph, destinations, options);
-      this.apply(plan);
-      return report;
-    });
+    return this.guarded(() => this.move(moves, options));
   }
 
-  /** Move one node; coordinates define identity. @throws If source is missing or input invalid. */
+  private move(
+    moves: readonly (readonly [NodeInput<N>, Point2D])[],
+    options: ConflictOptions<N, E>,
+  ): MutationReport {
+    const destinations = new Map<string, Point2D>();
+
+    for (const [source, target] of moves) {
+      const key = this.keyOf(source);
+      const point = this.canonical(target);
+
+      if (!this.#graph.hasNode(key)) {
+        throw new Error('Move source does not exist; addNode first or check hasNode.');
+      }
+
+      const previous = destinations.get(key);
+
+      if (previous && pointKey(previous) !== pointKey(point)) {
+        throw new Error('One source has conflicting destinations; provide one target per node.');
+      }
+      destinations.set(key, point);
+    }
+    for (const [key, point] of destinations) {
+      if (key === pointKey(point)) {
+        destinations.delete(key);
+      }
+    }
+
+    const { plan, report } = planMoves(this.#graph, destinations, options);
+    this.apply(plan);
+    return report;
+  }
+
+  /**
+   * Move one node; coordinates define identity. With `snapTolerance`, the target first snaps as
+   * snapPoint does, ignoring the moving node and its own edges: onto the nearest node within
+   * tolerance (merging into it), else onto the nearest edge interior within it (splitting that
+   * edge and moving the node onto the split point), else the node moves to the target unchanged.
+   * The whole drop is one transaction and one revision. Split halves keep the original edge's
+   * attributes; the moved node keeps its own, and edges that then coincide with a half merge
+   * into it under the conflict policy. `node` is the moved node's current snapshot.
+   * @throws Before mutation if the source is missing, input or snapTolerance is invalid, or a
+   * snapped edge point rounds farther than the tolerance off its edge.
+   */
   moveNode(
     node: NodeInput<N>,
     target: Point2D,
-    options: ConflictOptions<N, E> = {},
+    options: MoveNodeOptions<N, E> = {},
+  ): MoveNodeResult<N, E> {
+    return this.guarded(() => {
+      const key = this.keyOf(node);
+      canonicalPoint(target, null);
+      const snapTolerance = nonnegativeOption(options.snapTolerance, 'snapTolerance', null);
+
+      if (snapTolerance !== null && !Number.isFinite(snapTolerance)) {
+        throw new RangeError('snapTolerance must be finite.');
+      }
+      if (!this.#graph.hasNode(key)) {
+        throw new Error('Move source does not exist; addNode first or check hasNode.');
+      }
+
+      const hit = snapTolerance === null ? null : this.snap(target, snapTolerance, new Set([key]));
+
+      if (hit?.kind === 'edge') {
+        const removed = this.edgeSnapshot(hit.key);
+        const report = this.moveOntoEdge(key, hit.key, hit.point, options);
+        return {
+          ...report,
+          snapped: 'edge',
+          node: this.nodeSnapshot(pointKey(hit.point)),
+          splitEdge: removed,
+        };
+      }
+
+      const destination = hit ? pointOf(this.#graph.getNodeAttributes(hit.key)) : target;
+      const report = this.move([[node, destination]], options);
+      return {
+        ...report,
+        snapped: hit ? 'node' : null,
+        node: this.nodeSnapshot(this.getNodeKey(destination)),
+        splitEdge: null,
+      };
+    });
+  }
+
+  /** Split edgeKey at point and move node onto it as one plan; validates before mutation. */
+  private moveOntoEdge(
+    nodeKey: string,
+    edgeKey: string,
+    point: Point2D,
+    options: ConflictOptions<N, E>,
   ): MutationReport {
-    return this.moveNodes([[node, target]], options);
+    const target = pointKey(point);
+    const [a, b] = this.#graph.extremities(edgeKey) as [string, string];
+    const segment = this.segment(edgeKey);
+    const edgeData = this.#graph.getEdgeAttributes(edgeKey).data;
+    const plan = emptyPlan<N, E>();
+    const report: MutationReport = {
+      changed: true,
+      moved: [{ from: nodeKey, to: target }],
+      mergedNodes: 0,
+      collapsedEdges: 0,
+      mergedEdges: 0,
+    };
+
+    // The split point is a new node, so the moved node keeps its attributes there.
+    plan.removeNodes = [nodeKey];
+    plan.removeEdges = [edgeKey];
+    plan.nodes.set(target, {
+      x: point[0],
+      y: point[1],
+      data: copyData(this.#graph.getNodeAttributes(nodeKey).data),
+    });
+
+    const byPair = new Map<string, PlannedEdge<E>>();
+    for (const [source, end] of [
+      [a, segment[0]],
+      [b, segment[1]],
+    ] as const) {
+      validateSegment([end, point]);
+      byPair.set(pairKey(source, target), {
+        source,
+        target,
+        data: this.cloneEdge(edgeData),
+      });
+    }
+
+    const incident = this.#graph
+      .edges(nodeKey)
+      .sort((x, y) =>
+        compareKeys(pairKey(...this.#graph.extremities(x)), pairKey(...this.#graph.extremities(y))),
+      );
+    for (const key of incident) {
+      const other = this.#graph.opposite(nodeKey, key);
+      validateSegment([pointOf(this.#graph.getNodeAttributes(other)), point]);
+      const pair = pairKey(other, target);
+      const incoming = this.#graph.getEdgeAttributes(key).data;
+      const winner = byPair.get(pair);
+
+      if (winner) {
+        byPair.set(pair, {
+          ...winner,
+          data: mergeData(winner.data, incoming, options.mergeEdgeAttributes),
+        });
+        report.mergedEdges++;
+      } else {
+        byPair.set(pair, { key, source: other, target, data: copyData(incoming) });
+      }
+    }
+    plan.edges = [...byPair.values()];
+    this.apply(plan);
+    return report;
   }
 
   /** Merge source into target using the move conflict policy. @throws If source is missing. */
@@ -1312,7 +1433,7 @@ export class SpatialGraph<N extends object = NodeAttributes, E extends object = 
     target: NodeInput<N>,
     options: ConflictOptions<N, E> = {},
   ): MutationReport {
-    return this.moveNode(source, this.pointOfInput(target), options);
+    return this.moveNodes([[source, this.pointOfInput(target)]], options);
   }
 
   /**
@@ -1575,6 +1696,123 @@ export class SpatialGraph<N extends object = NodeAttributes, E extends object = 
 
     const projection = projectPoint(point, this.segment(key));
     return { edge: this.edgeSnapshot(key), ...projection, point: freezePoint(projection.point) };
+  }
+
+  /**
+   * Where a point would snap, without changing the graph; moveNode with snapTolerance uses the
+   * same rules. The nearest node within `tolerance` wins; else the nearest edge within it, unless
+   * its projection lies within `tolerance` of an endpoint, which counts as a node hit on the
+   * nearer endpoint. An edge hit reports the canonical point where a split would place the node,
+   * its parameter `t` along `edge.endpoints`, and the distance to it. `excludeNodes` also skips
+   * edges incident to those nodes. Tolerances below positionTolerance use positionTolerance.
+   * Returns null when nothing is within reach.
+   * @throws For invalid coordinates/options, or when an edge point rounds farther than the
+   * tolerance off its edge on a quantized graph.
+   */
+  snapPoint(point: Point2D, options: SnapPointOptions<N>): SnapResult<N, E> | null {
+    canonicalPoint(point, null);
+    if (options === null || typeof options !== 'object') {
+      throw new TypeError('snapPoint options must be an object with a tolerance.');
+    }
+    if (typeof options.tolerance !== 'number') {
+      throw new RangeError('tolerance must be a finite nonnegative number.');
+    }
+    validateTolerance(options.tolerance);
+    if (options.excludeNodes !== undefined && !Array.isArray(options.excludeNodes)) {
+      throw new TypeError('excludeNodes must be an array of coordinates or node snapshots.');
+    }
+
+    const excluded = new Set(options.excludeNodes?.map((node) => this.keyOf(node)));
+    const hit = this.snap(point, options.tolerance, excluded);
+
+    if (hit === null) {
+      return null;
+    }
+    if (hit.kind === 'node') {
+      return Object.freeze({
+        kind: 'node',
+        node: this.nodeSnapshot(hit.key),
+        distance: hit.distance,
+      });
+    }
+    return Object.freeze({
+      kind: 'edge',
+      edge: this.edgeSnapshot(hit.key),
+      point: hit.point,
+      t: hit.t,
+      distance: hit.distance,
+    });
+  }
+
+  private snap(
+    point: Point2D,
+    requested: number,
+    excluded: ReadonlySet<string>,
+  ):
+    | { kind: 'node'; key: string; distance: number }
+    | { kind: 'edge'; key: string; point: Point2D; t: number; distance: number }
+    | null {
+    const tolerance = Math.max(requested, this.positionTolerance);
+    const nodeAt = (key: string) => {
+      const found = distance(point, pointOf(this.#graph.getNodeAttributes(key)));
+      return { kind: 'node' as const, key, distance: found };
+    };
+
+    const nearestNode = this.#nodeIndex.nearestPoint(
+      point,
+      (key) => distance(point, pointOf(this.#graph.getNodeAttributes(key))),
+      excluded,
+    );
+    if (nearestNode !== null) {
+      const hit = nodeAt(nearestNode);
+
+      if (hit.distance <= tolerance) {
+        return hit;
+      }
+    }
+
+    const edge = this.#edgeIndex.nearest(
+      point,
+      (key) => projectPoint(point, this.segment(key)).distance,
+      (key) => this.#graph.extremities(key).every((node) => !excluded.has(node)),
+      tolerance,
+    );
+    if (edge === null) {
+      return null;
+    }
+
+    const segment = this.segment(edge);
+    const projected = projectPoint(point, segment).point;
+    const [source, target] = this.#graph.extremities(edge) as [string, string];
+    const ends = [
+      { key: source, gap: distance(projected, segment[0]) },
+      { key: target, gap: distance(projected, segment[1]) },
+    ].filter(({ gap }) => gap <= tolerance);
+
+    if (ends.length) {
+      return nodeAt(ends.reduce((best, end) => (end.gap < best.gap ? end : best)).key);
+    }
+
+    const canonical = freezePoint(this.canonical(projected));
+    const key = pointKey(canonical);
+
+    if (this.#graph.hasNode(key)) {
+      return excluded.has(key) ? null : nodeAt(key);
+    }
+
+    const placed = projectPoint(canonical, segment);
+    if (placed.distance > tolerance) {
+      throw new Error(
+        'A snapped edge point rounds off its edge; increase the tolerance or coordinatePrecision.',
+      );
+    }
+    return {
+      kind: 'edge',
+      key: edge,
+      point: canonical,
+      t: placed.t,
+      distance: distance(point, canonical),
+    };
   }
 
   /** Graphology DFS component snapshots, including isolated nodes; [] for an empty graph. */

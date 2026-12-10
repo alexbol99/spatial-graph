@@ -388,6 +388,52 @@ its edge throws before mutation. Pieces bent by merged contacts are noded again
 exactly against each other and nearby edges, so the stroke leaves no crossing for
 `planarize()`. See [draw-stroke.ts](examples/draw-stroke.ts).
 
+**Drop a dragged node with snapping**
+
+<!-- example: drop-node.ts -->
+
+```ts
+import { SpatialGraph } from '@flatten-js/spatial-graph';
+
+// Drop a dragged node: merge into a nearby node, join a nearby edge, or just move.
+const graph = new SpatialGraph<{}, { layer?: string }>();
+graph.addEdge(
+  [
+    [5, 3],
+    [5, 10],
+  ],
+  { layer: 'spur' },
+);
+graph.addEdge(
+  [
+    [0, 0],
+    [10, 0],
+  ],
+  { layer: 'wall' },
+);
+const preview = graph.snapPoint([4, 0.3], { tolerance: 0.5, excludeNodes: [[5, 3]] });
+const before = graph.revision;
+const drop = graph.moveNode([5, 3], [4, 0.3], { snapTolerance: 0.5 });
+```
+
+`moveNode(node, target, { snapTolerance })` covers the three ways an editor drag
+ends, as one transaction with one `revision` bump: the node merges into a node
+within tolerance, or the nearest edge within tolerance is split and the node
+moves onto the split point (`snapped: 'edge'`), or it simply moves
+(`snapped: null`). The moving node and its own edges never attract it. Nodes win
+over edges, and an edge hit whose projection is within tolerance of an endpoint
+counts as a hit on that endpoint node. The split halves keep the original edge's
+attributes and the moved node keeps its own; an edge of the moved node that then
+coincides with a half merges into it under `mergeEdgeAttributes`. The result
+adds `node` (the moved node's current snapshot) and `splitEdge` (the edge that
+was split, as it was) to the usual move report. `snapPoint(point, { tolerance,
+excludeNodes })` answers the same question without moving anything, for hover
+feedback; an edge hit reports the canonical `point` where the node would land,
+its `t` along `edge.endpoints`, and the `distance`. Tolerances below
+`positionTolerance` use it instead. On a quantized graph, a split point that
+rounds farther than the tolerance off its edge throws before mutation. See
+[drop-node.ts](examples/drop-node.ts).
+
 **Planarize crossings**
 
 <!-- example: planarize.ts -->
@@ -707,7 +753,7 @@ a component differs from the previous BFS traversal; do not use it as a route.
 | Metadata | `getNodeAttributes`, `getEdgeAttributes`, `mergeNodeAttributes`, `mergeEdgeAttributes`, node/edge label getters/setters, graph attribute methods |
 | Edits | `addNode`, `addEdge`, `addEdges`, `addPolyline`, `removeNode(s)`, `removeEdge(s)`, `removeStubNode`, `clear`, `moveNode(s)`, `mergeNodeInto`, `splitEdge`, `joinNode`, `collapseDegree2Node`, `union` |
 | Traversal | `bfs`, `bfsFromNode`, `dfs`, `dfsFromNode`, `walkEdges` |
-| Algorithms | `findNearestNode`, `findNearestEdge`, `getShortestPath`, `route`, `getPathLength`, `getLongestEdge`, `findPaths`, `findTerminalPaths`, `planarize`, `mergeNearbyNodes`, orthogonality/left-turn queries (`getNeighborsByLeftTurn`, `getEdgesByLeftTurn`) |
+| Algorithms | `findNearestNode`, `findNearestEdge`, `snapPoint`, `getShortestPath`, `route`, `getPathLength`, `getLongestEdge`, `findPaths`, `findTerminalPaths`, `planarize`, `mergeNearbyNodes`, orthogonality/left-turn queries (`getNeighborsByLeftTurn`, `getEdgesByLeftTurn`) |
 | Copies and adapters | `copy`, `emptyCopy`, `nullCopy`, `getSubgraph`, `export`, `import`, `fromJSON`, `fromLegacyJSON`, Graphology/Flatten/GeoJSON methods, `fromPoints` |
 
 Missing node/edge geometry and metadata queries return `null`; neighbor queries

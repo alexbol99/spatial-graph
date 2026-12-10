@@ -127,7 +127,9 @@ getGraphAttribute/setGraphAttribute/getGraphAttributes/replaceGraphAttributes.
 | addEdge | {status: 'added' or 'existing', edge, endpoints}, or {status: 'collapsed', edge: null, endpoints} |
 | addEdges | {results, added, existing, collapsed}; results follow input order |
 | addPolyline | {edges, splits, joins, collapsed}; one revision; throws before mutation |
-| moveNode/moveNodes/mergeNodeInto | MutationReport, not the moved node |
+| moveNodes/mergeNodeInto | MutationReport, not the moved node |
+| moveNode | MutationReport plus snapped, node (current snapshot) and splitEdge |
+| snapPoint | {kind: 'node', ...} or {kind: 'edge', ...}; null when nothing is within tolerance |
 | splitEdge/joinNode/collapseDegree2Node | Report with changed/reason and resulting elements |
 | mergeNodeAttributes/mergeEdgeAttributes | Updated snapshot or null; never creates an element |
 | getShortestPath/route | Structured result or null |
@@ -533,6 +535,48 @@ not a moving metadata identity. Queries stay exact. Invalid coordinates/exclusio
 throw without mutation. rbush-knn filters indexed candidates; bounded exact-distance
 refinement preserves insertion-order ties and extreme-coordinate correctness.
 {scan:true} is the exclusion-aware reference. Edge search stays exact per segment.
+
+### Drop a dragged node with snapping
+
+<!-- example: drop-node.ts -->
+
+```ts
+import { SpatialGraph } from '@flatten-js/spatial-graph';
+
+// Drop a dragged node: merge into a nearby node, join a nearby edge, or just move.
+const graph = new SpatialGraph<{}, { layer?: string }>();
+graph.addEdge(
+  [
+    [5, 3],
+    [5, 10],
+  ],
+  { layer: 'spur' },
+);
+graph.addEdge(
+  [
+    [0, 0],
+    [10, 0],
+  ],
+  { layer: 'wall' },
+);
+const preview = graph.snapPoint([4, 0.3], { tolerance: 0.5, excludeNodes: [[5, 3]] });
+const before = graph.revision;
+const drop = graph.moveNode([5, 3], [4, 0.3], { snapTolerance: 0.5 });
+```
+
+moveNode with snapTolerance is one transaction and one revision: merge into the
+nearest node within tolerance, else split the nearest edge within tolerance and
+move onto the split point, else a plain move. The moving node and its own edges
+are ignored. Nodes win over edges; an edge projection within tolerance of an
+endpoint snaps to that endpoint node. Halves keep the split edge's attributes,
+the moved node keeps its own, and moved edges that coincide with a half merge
+into it (mergeEdgeAttributes). Result: MutationReport plus snapped
+('node' | 'edge' | null), node (current snapshot) and splitEdge (pre-call
+snapshot or null). snapPoint(point, {tolerance, excludeNodes}) is the same
+query without mutation: {kind: 'node', node, distance}, {kind: 'edge', edge,
+point, t, distance} with the canonical landing point, or null. Tolerances below
+positionTolerance use it. A quantized split point that rounds farther than the
+tolerance off its edge throws before mutation.
 
 ## Connectivity and cleanup
 
