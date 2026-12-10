@@ -21,7 +21,7 @@ Read the first three before editing a graph; choose the rest by the task at hand
 | [snap-and-connect.ts](snap-and-connect.ts) | Project, split, then connect a spur; missing/endpoint projections and replacement of the old edge |
 | [nearest-node.ts](nearest-node.ts) | Indexed node exclusion with coordinates/snapshots, reference-scan parity, empty results and canonical precision |
 | [planarize.ts](planarize.ts) | Crossing geometry versus adjacency, all cuts in one edit, idempotence, edge-once path decomposition |
-| [cleanup.ts](cleanup.ts) | Explicit component/stub policy, removal counts, safe joins that preserve bends, a closed cycle |
+| [cleanup.ts](cleanup.ts) | Explicit component/stub policy, removal counts, pruning orphaned nodes, safe joins that preserve bends, a closed cycle |
 | [proximity-graph.ts](proximity-graph.ts) | Pairwise caller-defined connections, isolated nodes, transitive nearby-node clusters whose displacement exceeds tolerance |
 | [save-and-load.ts](save-and-load.ts) | Full spatial JSON persistence, copies, detached Graphology element data and omitted policies/graph metadata, no writeback |
 | [geometry-adapters.ts](geometry-adapters.ts) | Explicit Flatten conversion, Cartesian GeoJSON, connected-node metadata loss in line-only export, dimension policy |

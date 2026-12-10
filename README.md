@@ -90,6 +90,12 @@ change equality. Classification is `isolated` (degree 0), `stub` (1),
 `intermediate` (straight degree 2), `corner` (bent degree 2), or `junction` (3+).
 Geometry is Cartesian, including when importing GeoJSON.
 
+Removing a node or edge keeps endpoints that lose their last edge as isolated
+nodes. Pass `{ pruneIsolated: true }` to `removeNode(s)` or `removeEdge(s)` to
+also remove the nodes that call orphaned; isolated nodes that existed before it,
+such as ones created with `addNode`, stay. With the option, `removeNodes` and
+`removeEdges` return `{ removed, pruned }` instead of a count.
+
 ## Metadata and snapshots
 
 Geometry belongs to the library. User fields such as `x`, `type`, `id`, `length`

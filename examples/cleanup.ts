@@ -63,3 +63,46 @@ const cycle = graph.findPaths()[0];
 assert.ok(cycle);
 assert.equal(cycle.closed, true);
 assert.equal(cycle.length, 40);
+
+// Removing a node or edge keeps endpoints that lose their last edge as isolated
+// nodes. pruneIsolated removes only the nodes THIS call orphaned; isolated nodes
+// created earlier with addNode stay.
+const network = new SpatialGraph();
+network.addEdges([
+  {
+    endpoints: [
+      [0, 0],
+      [10, 0],
+    ],
+    attributes: {},
+  },
+  {
+    endpoints: [
+      [10, 0],
+      [20, 0],
+    ],
+    attributes: {},
+  },
+]);
+network.addNode([50, 50]); // Deliberate isolated node.
+assert.equal(network.removeNode([10, 0], { pruneIsolated: true }), true);
+assert.deepEqual(
+  network.getNodes().map((node) => node.point),
+  [[50, 50]],
+);
+// Batch removals with the option return { removed, pruned } instead of a count.
+network.addEdge([
+  [0, 0],
+  [10, 0],
+]);
+const removal = network.removeEdges(
+  [
+    [
+      [0, 0],
+      [10, 0],
+    ],
+  ],
+  { pruneIsolated: true },
+);
+assert.deepEqual(removal, { removed: 1, pruned: 2 });
+assert.equal(network.nodeCount, 1);

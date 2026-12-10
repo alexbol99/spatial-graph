@@ -106,6 +106,21 @@ export interface MutationReport {
   collapsedEdges: number;
   mergedEdges: number;
 }
+/** Options for removeNode(s)/removeEdge(s). */
+export interface RemoveOptions {
+  /**
+   * Also remove nodes that this call left with degree 0. Nodes that were already
+   * isolated before the call, such as ones created with addNode, are kept.
+   */
+  pruneIsolated?: boolean;
+}
+/** Result of removeNodes/removeEdges with `pruneIsolated: true`. */
+export interface RemovalReport {
+  /** Requested nodes or edges that existed and were removed. */
+  removed: number;
+  /** Nodes removed because this call left them isolated. */
+  pruned: number;
+}
 export interface SplitOptions<N extends object = NodeAttributes, E extends object = EdgeAttributes>
   extends ConflictOptions<N, E> {
   splitAttributes?: (edge: SpatialEdge<N, E>, endpoints: Segment2D, index: 0 | 1) => E;

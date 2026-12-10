@@ -706,3 +706,121 @@ describe('incident edges and otherEnd', () => {
     expect(() => graph.getEdgesByLeftTurn([0, 0], [0, 0])).toThrow();
   });
 });
+
+describe('removal with pruneIsolated', () => {
+  const chain = () =>
+    graphOf(
+      [
+        [0, 0],
+        [10, 0],
+      ],
+      [
+        [10, 0],
+        [20, 0],
+      ],
+    );
+
+  it('keeps orphaned neighbors by default', () => {
+    const graph = chain();
+    expect(graph.removeNode([10, 0])).toBe(true);
+    expect(graph.nodeCount).toBe(2);
+    expect(graph.getNodesByType('isolated')).toHaveLength(2);
+  });
+
+  it('removeNode prunes neighbors left without edges', () => {
+    const graph = chain();
+    const revision = graph.revision;
+    expect(graph.removeNode([10, 0], { pruneIsolated: true })).toBe(true);
+    expect(graph.nodeCount).toBe(0);
+    expect(graph.edgeCount).toBe(0);
+    expect(graph.revision).toBe(revision + 1);
+  });
+
+  it('keeps neighbors that still have edges and pre-existing isolated nodes', () => {
+    const graph = chain();
+    graph.addEdge([
+      [20, 0],
+      [20, 10],
+    ]);
+    graph.addNode([50, 50]);
+    const report = graph.removeNodes([[10, 0]], { pruneIsolated: true });
+    expect(report).toEqual({ removed: 1, pruned: 1 });
+    expect(graph.hasNode([0, 0])).toBe(false);
+    expect(graph.hasNode([20, 0])).toBe(true);
+    expect(graph.hasNode([50, 50])).toBe(true);
+  });
+
+  it('does not count requested nodes as pruned', () => {
+    const graph = chain();
+    expect(
+      graph.removeNodes(
+        [
+          [10, 0],
+          [0, 0],
+        ],
+        { pruneIsolated: true },
+      ),
+    ).toEqual({
+      removed: 2,
+      pruned: 1,
+    });
+    expect(graph.nodeCount).toBe(0);
+  });
+
+  it('removeEdge(s) prune endpoints that lost their last edge', () => {
+    const graph = chain();
+    graph.addNode([50, 50]);
+    expect(
+      graph.removeEdge(
+        [
+          [0, 0],
+          [10, 0],
+        ],
+        { pruneIsolated: true },
+      ),
+    ).toBe(true);
+    expect(graph.hasNode([0, 0])).toBe(false);
+    expect(graph.hasNode([10, 0])).toBe(true);
+
+    const report = graph.removeEdges(
+      [
+        [
+          [10, 0],
+          [20, 0],
+        ],
+        [
+          [1, 1],
+          [2, 2],
+        ],
+      ],
+      { pruneIsolated: true },
+    );
+    expect(report).toEqual({ removed: 1, pruned: 2 });
+    expect(graph.getNodes().map((node) => node.point)).toEqual([[50, 50]]);
+  });
+
+  it('returns plain counts without the option and reports zero when nothing is pruned', () => {
+    const graph = chain();
+    expect(graph.removeEdges([], { pruneIsolated: true })).toEqual({ removed: 0, pruned: 0 });
+    expect(
+      graph.removeEdges(
+        [
+          [
+            [0, 0],
+            [10, 0],
+          ],
+        ],
+        { pruneIsolated: false },
+      ),
+    ).toBe(1);
+    expect(graph.nodeCount).toBe(3);
+  });
+
+  it('rejects a non-boolean option before mutation', () => {
+    const graph = chain();
+    expect(() => graph.removeNode([10, 0], { pruneIsolated: 'yes' as unknown as boolean })).toThrow(
+      TypeError,
+    );
+    expect(graph.edgeCount).toBe(2);
+  });
+});

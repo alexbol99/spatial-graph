@@ -64,6 +64,8 @@ import type {
   PathOptions,
   PlanarizeResult,
   Point2D,
+  RemovalReport,
+  RemoveOptions,
   RouteResult,
   Segment2D,
   SpatialGraphConfig,
@@ -470,23 +472,42 @@ export class SpatialGraph<N extends object = NodeAttributes, E extends object = 
   }
 
   /**
-   * Remove a node and its incident edges; false when absent.
+   * Remove a node and its incident edges; false when absent. With
+   * `pruneIsolated`, neighbors left without edges are removed too.
    * @throws For invalid coordinates/options.
    */
-  removeNode(node: NodeInput<N>): boolean {
-    return this.removeNodes([node]) > 0;
+  removeNode(node: NodeInput<N>, options: RemoveOptions = {}): boolean {
+    return this.removeNodeReport([node], options).removed > 0;
   }
 
-  /** Remove nodes atomically; returns the number removed. @throws For invalid coordinates. */
-  removeNodes(nodes: readonly NodeInput<N>[]): number {
+  /**
+   * Remove nodes and their incident edges atomically; returns the number of
+   * existing nodes removed. With `pruneIsolated: true`, also removes neighbors
+   * this call left with degree 0 and returns a {@link RemovalReport}.
+   * @throws For invalid coordinates.
+   */
+  removeNodes(nodes: readonly NodeInput<N>[]): number;
+
+  removeNodes(
+    nodes: readonly NodeInput<N>[],
+    options: RemoveOptions & { pruneIsolated: true },
+  ): RemovalReport;
+
+  removeNodes(nodes: readonly NodeInput<N>[], options?: RemoveOptions): number | RemovalReport;
+
+  removeNodes(nodes: readonly NodeInput<N>[], options: RemoveOptions = {}): number | RemovalReport {
+    const report = this.removeNodeReport(nodes, options);
+    return options.pruneIsolated ? report : report.removed;
+  }
+
+  private removeNodeReport(nodes: readonly NodeInput<N>[], options: RemoveOptions): RemovalReport {
     return this.guarded(() => {
       const keys = [...new Set(nodes.map((node) => this.keyOf(node)))].filter((key) =>
         this.#graph.hasNode(key),
       );
       const plan = emptyPlan<N, E>();
       plan.removeNodes = keys;
-      this.apply(plan);
-      return keys.length;
+      return this.applyRemoval(plan, options);
     });
   }
 
@@ -670,15 +691,41 @@ export class SpatialGraph<N extends object = NodeAttributes, E extends object = 
   }
 
   /**
-   * Remove an edge, leaving endpoints; false when absent.
+   * Remove an edge, leaving endpoints unless `pruneIsolated` is set and the
+   * edge was their last one; false when absent.
    * @throws For invalid coordinates/options.
    */
-  removeEdge(edge: EdgeInput<N, E>): boolean {
-    return this.removeEdges([edge]) > 0;
+  removeEdge(edge: EdgeInput<N, E>, options: RemoveOptions = {}): boolean {
+    return this.removeEdgeReport([edge], options).removed > 0;
   }
 
-  /** Atomic removal; number of existing edges removed. @throws For invalid coordinates. */
-  removeEdges(edges: readonly EdgeInput<N, E>[]): number {
+  /**
+   * Remove edges atomically; returns the number of existing edges removed. With
+   * `pruneIsolated: true`, also removes endpoints this call left with degree 0
+   * and returns a {@link RemovalReport}.
+   * @throws For invalid coordinates.
+   */
+  removeEdges(edges: readonly EdgeInput<N, E>[]): number;
+
+  removeEdges(
+    edges: readonly EdgeInput<N, E>[],
+    options: RemoveOptions & { pruneIsolated: true },
+  ): RemovalReport;
+
+  removeEdges(edges: readonly EdgeInput<N, E>[], options?: RemoveOptions): number | RemovalReport;
+
+  removeEdges(
+    edges: readonly EdgeInput<N, E>[],
+    options: RemoveOptions = {},
+  ): number | RemovalReport {
+    const report = this.removeEdgeReport(edges, options);
+    return options.pruneIsolated ? report : report.removed;
+  }
+
+  private removeEdgeReport(
+    edges: readonly EdgeInput<N, E>[],
+    options: RemoveOptions,
+  ): RemovalReport {
     return this.guarded(() => {
       const plan = emptyPlan<N, E>();
       plan.removeEdges = [
@@ -686,9 +733,42 @@ export class SpatialGraph<N extends object = NodeAttributes, E extends object = 
           edges.map((edge) => this.edgeKey(edge)).filter((key): key is string => key !== undefined),
         ),
       ];
-      this.apply(plan);
-      return plan.removeEdges.length;
+      return this.applyRemoval(plan, options);
     });
+  }
+
+  /** Apply a removal-only plan, optionally adding endpoints it leaves isolated. */
+  private applyRemoval(plan: MutationPlan<N, E>, options: RemoveOptions): RemovalReport {
+    if (options.pruneIsolated !== undefined && typeof options.pruneIsolated !== 'boolean') {
+      throw new TypeError('pruneIsolated must be a boolean.');
+    }
+
+    const removed = plan.removeNodes.length + plan.removeEdges.length;
+    let pruned = 0;
+
+    if (options.pruneIsolated) {
+      const removedNodes = new Set(plan.removeNodes);
+      const removedEdges = new Set([
+        ...plan.removeEdges,
+        ...plan.removeNodes.flatMap((node) => this.#graph.edges(node)),
+      ]);
+      const orphans = new Set<string>();
+
+      for (const edge of removedEdges) {
+        for (const node of this.#graph.extremities(edge)) {
+          if (
+            !removedNodes.has(node) &&
+            this.#graph.edges(node).every((incident) => removedEdges.has(incident))
+          ) {
+            orphans.add(node);
+          }
+        }
+      }
+      pruned = orphans.size;
+      plan.removeNodes = [...plan.removeNodes, ...orphans];
+    }
+    this.apply(plan);
+    return { removed, pruned };
   }
 
   /** Clear all nodes and edges; graph metadata and coordinate policy remain. */
