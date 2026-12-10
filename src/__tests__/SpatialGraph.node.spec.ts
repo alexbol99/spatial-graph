@@ -579,6 +579,134 @@ it('validates metadata callbacks and copies the options dictionary', () => {
   expect(graph.getNodeLabel([0, 0])).toBe('original');
 });
 
+describe('incident edges and otherEnd', () => {
+  const far = (graph: SpatialGraph, node: Segment2D[0]) =>
+    graph.getIncidentEdges(node).map((edge) => edge.otherEnd(node)!.point);
+
+  it('returns incident edges for degree 0, 1, 2 and 3 nodes in neighbor order', () => {
+    const graph = graphOf(
+      [
+        [0, 0],
+        [1, 0],
+      ],
+      [
+        [0, 0],
+        [0, 1],
+      ],
+      [
+        [-1, 0],
+        [0, 0],
+      ],
+      [
+        [1, 0],
+        [2, 0],
+      ],
+    );
+    graph.addNode([9, 9]);
+
+    expect(graph.getIncidentEdges([9, 9])).toEqual([]);
+    expect(far(graph, [2, 0])).toEqual([[1, 0]]);
+    expect(far(graph, [1, 0])).toEqual([
+      [0, 0],
+      [2, 0],
+    ]);
+    expect(far(graph, [0, 0])).toEqual(graph.getNeighbors([0, 0]).map((node) => node.point));
+    expect(far(graph, [0, 0])).toHaveLength(3);
+
+    const edges = graph.getIncidentEdges(graph.getNode([0, 0])!);
+    expect(edges.every((edge) => edge instanceof SpatialEdge)).toBe(true);
+    expect(edges.every((edge) => edge.equals(graph.getEdge(edge.endpoints)!))).toBe(true);
+    // Node snapshots are shared within one result.
+    const key = graph.getNodeKey([0, 0]);
+    const centers = edges.map((edge) => (edge.source.key === key ? edge.source : edge.target));
+    expect(new Set(centers).size).toBe(1);
+  });
+
+  it('returns [] for a missing node and throws for invalid coordinates', () => {
+    const graph = graphOf([
+      [0, 0],
+      [1, 0],
+    ]);
+    expect(graph.getIncidentEdges([5, 5])).toEqual([]);
+    expect(() => graph.getIncidentEdges([NaN, 0])).toThrow();
+  });
+
+  it('resolves the far endpoint by position and returns null for a non-endpoint', () => {
+    const graph = graphOf([
+      [0, 0],
+      [3, 4],
+    ]);
+    const edge = graph.getEdge([
+      [3, 4],
+      [0, 0],
+    ])!;
+    expect(edge.otherEnd([0, 0])!.point).toEqual([3, 4]);
+    expect(edge.otherEnd([3, 4])!.point).toEqual([0, 0]);
+    expect(edge.otherEnd(graph.getNode([3, 4])!)!.point).toEqual([0, 0]);
+    expect(edge.otherEnd(edge.source)).toBe(edge.target);
+    expect(edge.otherEnd([1, 1])).toBeNull();
+  });
+
+  it('keeps retained snapshots consistent across moveNode', () => {
+    const graph = graphOf(
+      [
+        [0, 0],
+        [1, 0],
+      ],
+      [
+        [1, 0],
+        [2, 0],
+      ],
+    );
+    const node = graph.getNode([1, 0])!;
+    const edges = graph.getIncidentEdges(node);
+    graph.moveNode([1, 0], [1, 5]);
+
+    // Retained snapshots still resolve against each other by their stored positions.
+    expect(edges.map((edge) => edge.otherEnd(node)!.point)).toEqual([
+      [0, 0],
+      [2, 0],
+    ]);
+    // The retained node resolves against current membership: nothing is at [1, 0] now.
+    expect(graph.getIncidentEdges(node)).toEqual([]);
+    const moved = graph.getNode([1, 5])!;
+    const current = graph.getIncidentEdges(moved);
+    expect(current.map((edge) => edge.otherEnd(moved)!.point)).toEqual([
+      [0, 0],
+      [2, 0],
+    ]);
+    // A current edge does not contain the old position.
+    expect(current[0]!.otherEnd(node)).toBeNull();
+  });
+
+  it('orders incident edges like getNeighborsByLeftTurn', () => {
+    const graph = graphOf(
+      [
+        [0, 0],
+        [0, 1],
+      ],
+      [
+        [0, 0],
+        [1, 0],
+      ],
+      [
+        [0, 0],
+        [-1, 0],
+      ],
+    );
+    const neighbors = graph.getNeighborsByLeftTurn([0, 0], [1, 0]).map((node) => node.point);
+    const edges = graph.getEdgesByLeftTurn([0, 0], [1, 0]);
+    expect(edges.map((edge) => edge.otherEnd([0, 0])!.point)).toEqual(neighbors);
+    expect(neighbors).toEqual([
+      [1, 0],
+      [0, 1],
+      [-1, 0],
+    ]);
+    expect(graph.getEdgesByLeftTurn([7, 7], [1, 0])).toEqual([]);
+    expect(() => graph.getEdgesByLeftTurn([0, 0], [0, 0])).toThrow();
+  });
+});
+
 describe('removal with pruneIsolated', () => {
   const chain = () =>
     graphOf(

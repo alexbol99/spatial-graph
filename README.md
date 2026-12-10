@@ -467,6 +467,83 @@ graph.dfs(() => {
 });
 ```
 
+## Walking edges
+
+`getIncidentEdges(node)` returns the edges that meet at a node, in the same
+Graphology adjacency order as `getNeighbors(node)`, and `[]` for a missing node.
+`edge.otherEnd(node)` returns the endpoint that is not `node`, or `null` when
+`node` is neither endpoint. It compares stored positions without consulting a
+graph, so snapshots retained across an edit still resolve against each other;
+point tuples must match an endpoint's canonical coordinates exactly.
+`getEdgesByLeftTurn(node, incoming)` returns incident edges in the same order as
+`getNeighborsByLeftTurn`. Refetch after edits: incident order may change.
+
+<!-- example: edge-walk.ts -->
+
+```ts
+import { SpatialGraph } from '@flatten-js/spatial-graph';
+import type { Point2D, SpatialNode, Vector2D } from '@flatten-js/spatial-graph';
+
+// A junction at the origin with three branches; [0, 1] continues to [0, 2].
+const graph = new SpatialGraph();
+graph.addEdges([
+  {
+    endpoints: [
+      [0, 0],
+      [1, 0],
+    ],
+    attributes: { name: 'east' },
+  },
+  {
+    endpoints: [
+      [0, 0],
+      [0, 1],
+    ],
+    attributes: { name: 'north' },
+  },
+  {
+    endpoints: [
+      [-1, 0],
+      [0, 0],
+    ],
+    attributes: { name: 'west' },
+  },
+  {
+    endpoints: [
+      [0, 1],
+      [0, 2],
+    ],
+    attributes: { name: 'north-2' },
+  },
+]);
+
+// Edges meeting at a node, in getNeighbors order; [] for a missing node.
+const junction = graph.getNode([0, 0])!;
+const incident = graph.getIncidentEdges(junction);
+const names = incident.map((edge) => edge.attributes.name);
+const missing = graph.getIncidentEdges([9, 9]);
+
+// The far end of an edge seen from one endpoint, regardless of stored orientation.
+const west = incident.find((edge) => edge.attributes.name === 'west')!;
+const westEnd = west.otherEnd(junction)?.point; // [-1, 0]; null for a non-endpoint.
+
+// Walk north from [0, 0], taking the first edge counterclockwise from the heading.
+const walk: Point2D[] = [junction.point];
+let previous = junction;
+let current: SpatialNode | undefined = graph.getNode([0, 1])!;
+while (current) {
+  const at: SpatialNode = current;
+  const from: SpatialNode = previous;
+  walk.push(at.point);
+  const heading: Vector2D = [at.point[0] - from.point[0], at.point[1] - from.point[1]];
+  current = graph
+    .getEdgesByLeftTurn(at, heading)
+    .map((edge) => edge.otherEnd(at)!)
+    .find((node) => !node.equals(from)); // undefined at a dead end
+  previous = at;
+}
+```
+
 ## API groups
 
 `getConnectedComponents()` calls `graphology-components` directly on private
@@ -477,11 +554,11 @@ a component differs from the previous BFS traversal; do not use it as a route.
 | Task | Methods |
 | --- | --- |
 | Membership and geometry | `getNode`, `getNodeByKey`, `getNodeKey`, `getEdge`, `getEdgeBetween`, `hasNode`, `hasEdge`, `getNodeType`, `getNodeDegree`, `getEdgeMidpoint`, `getEdgeLength` |
-| Collections | `getNodes`, `getEdges`, `getNodePoints`, `getEdgeSegments`, `getNeighbors`, `getNodesByType`, `getJunctions`, `getStubs`, `getConnectedComponents` |
+| Collections | `getNodes`, `getEdges`, `getNodePoints`, `getEdgeSegments`, `getNeighbors`, `getIncidentEdges`, `getNodesByType`, `getJunctions`, `getStubs`, `getConnectedComponents` |
 | Metadata | `getNodeAttributes`, `getEdgeAttributes`, `mergeNodeAttributes`, `mergeEdgeAttributes`, node/edge label getters/setters, graph attribute methods |
 | Edits | `addNode`, `addEdge`, `addEdges`, `removeNode(s)`, `removeEdge(s)`, `removeStubNode`, `clear`, `moveNode(s)`, `mergeNodeInto`, `splitEdge`, `joinNode`, `collapseDegree2Node`, `union` |
 | Traversal | `bfs`, `bfsFromNode`, `dfs`, `dfsFromNode` |
-| Algorithms | `findNearestNode`, `findNearestEdge`, `getShortestPath`, `route`, `getPathLength`, `getLongestEdge`, `findPaths`, `findTerminalPaths`, `planarize`, `mergeNearbyNodes`, orthogonality/left-turn queries |
+| Algorithms | `findNearestNode`, `findNearestEdge`, `getShortestPath`, `route`, `getPathLength`, `getLongestEdge`, `findPaths`, `findTerminalPaths`, `planarize`, `mergeNearbyNodes`, orthogonality/left-turn queries (`getNeighborsByLeftTurn`, `getEdgesByLeftTurn`) |
 | Copies and adapters | `copy`, `emptyCopy`, `nullCopy`, `getSubgraph`, `export`, `import`, `fromJSON`, `fromLegacyJSON`, Graphology/Flatten/GeoJSON methods, `fromPoints` |
 
 Missing node/edge geometry and metadata queries return `null`; neighbor queries

@@ -390,6 +390,22 @@ export class SpatialGraph<N extends object = NodeAttributes, E extends object = 
     return this.#graph.neighbors(key).map((key) => this.nodeSnapshot(key));
   }
 
+  /**
+   * Edges incident to the node, in the same Graphology adjacency order as getNeighbors;
+   * [] when the node is absent. Node snapshots are shared within the result.
+   * @throws For invalid coordinates/options.
+   */
+  getIncidentEdges(node: NodeInput<N>): SpatialEdge<N, E>[] {
+    const key = this.keyOf(node);
+
+    if (!this.#graph.hasNode(key)) {
+      return [];
+    }
+
+    const cache = new Map<string, SpatialNode<N>>();
+    return this.#graph.edges(key).map((edge) => this.edgeSnapshot(edge, cache));
+  }
+
   /** Classification now; null when absent. @throws For invalid coordinates/options. */
   getNodeType(node: NodeInput<N>): NodeType | null {
     const key = this.keyOf(node);
@@ -1280,6 +1296,34 @@ export class SpatialGraph<N extends object = NodeAttributes, E extends object = 
    * @throws For invalid/zero direction.
    */
   getNeighborsByLeftTurn(node: NodeInput<N>, incoming: Vector2D): SpatialNode<N>[] {
+    const turn = this.leftTurn(node, incoming);
+
+    if (!turn) {
+      return [];
+    }
+
+    return this.getNeighbors(turn.center).sort((a, b) => turn.of(a) - turn.of(b));
+  }
+
+  /**
+   * Incident edges ordered like getNeighborsByLeftTurn, by the far endpoint's
+   * counterclockwise turn from a direction vector; [] when missing.
+   * @throws For invalid/zero direction or invalid coordinates/options.
+   */
+  getEdgesByLeftTurn(node: NodeInput<N>, incoming: Vector2D): SpatialEdge<N, E>[] {
+    const turn = this.leftTurn(node, incoming);
+
+    if (!turn) {
+      return [];
+    }
+
+    const { center } = turn;
+    return this.getIncidentEdges(center).sort(
+      (a, b) => turn.of(a.otherEnd(center)!) - turn.of(b.otherEnd(center)!),
+    );
+  }
+
+  private leftTurn(node: NodeInput<N>, incoming: Vector2D) {
     canonicalPoint(incoming, null);
     if (Math.hypot(...incoming) === 0) {
       throw new Error('Incoming direction must be nonzero; pass a direction vector.');
@@ -1288,17 +1332,17 @@ export class SpatialGraph<N extends object = NodeAttributes, E extends object = 
     const center = this.getNode(node);
 
     if (!center) {
-      return [];
+      return null;
     }
 
     const heading = Math.atan2(incoming[1], incoming[0]);
 
-    const turn = (neighbor: SpatialNode<N>) => {
+    const of = (neighbor: SpatialNode<N>) => {
       const v = vector(center.point, neighbor.point);
       return (Math.atan2(v[1], v[0]) - heading + 2 * Math.PI) % (2 * Math.PI);
     };
 
-    return this.getNeighbors(center).sort((a, b) => turn(a) - turn(b));
+    return { center, of };
   }
 
   /**
