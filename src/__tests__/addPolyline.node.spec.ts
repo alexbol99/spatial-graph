@@ -341,7 +341,7 @@ describe('addPolyline', () => {
       maxLength: 4,
     });
 
-    for (const tolerance of [1e-6, 0.3]) {
+    for (const tolerance of [1e-6, 0.3, 2]) {
       fc.assert(
         fc.property(strokes, (input) => {
           const graph = new SpatialGraph();
@@ -351,7 +351,7 @@ describe('addPolyline', () => {
           }
           expect(graph.planarize().changed).toBe(false);
         }),
-        { numRuns: 300 },
+        { numRuns: 200 },
       );
     }
   });

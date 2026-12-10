@@ -578,3 +578,249 @@ it('validates metadata callbacks and copies the options dictionary', () => {
   ]);
   expect(graph.getNodeLabel([0, 0])).toBe('original');
 });
+
+describe('incident edges and otherEnd', () => {
+  const far = (graph: SpatialGraph, node: Segment2D[0]) =>
+    graph.getIncidentEdges(node).map((edge) => edge.otherEnd(node)!.point);
+
+  it('returns incident edges for degree 0, 1, 2 and 3 nodes in neighbor order', () => {
+    const graph = graphOf(
+      [
+        [0, 0],
+        [1, 0],
+      ],
+      [
+        [0, 0],
+        [0, 1],
+      ],
+      [
+        [-1, 0],
+        [0, 0],
+      ],
+      [
+        [1, 0],
+        [2, 0],
+      ],
+    );
+    graph.addNode([9, 9]);
+
+    expect(graph.getIncidentEdges([9, 9])).toEqual([]);
+    expect(far(graph, [2, 0])).toEqual([[1, 0]]);
+    expect(far(graph, [1, 0])).toEqual([
+      [0, 0],
+      [2, 0],
+    ]);
+    expect(far(graph, [0, 0])).toEqual(graph.getNeighbors([0, 0]).map((node) => node.point));
+    expect(far(graph, [0, 0])).toHaveLength(3);
+
+    const edges = graph.getIncidentEdges(graph.getNode([0, 0])!);
+    expect(edges.every((edge) => edge instanceof SpatialEdge)).toBe(true);
+    expect(edges.every((edge) => edge.equals(graph.getEdge(edge.endpoints)!))).toBe(true);
+    // Node snapshots are shared within one result.
+    const key = graph.getNodeKey([0, 0]);
+    const centers = edges.map((edge) => (edge.source.key === key ? edge.source : edge.target));
+    expect(new Set(centers).size).toBe(1);
+  });
+
+  it('returns [] for a missing node and throws for invalid coordinates', () => {
+    const graph = graphOf([
+      [0, 0],
+      [1, 0],
+    ]);
+    expect(graph.getIncidentEdges([5, 5])).toEqual([]);
+    expect(() => graph.getIncidentEdges([NaN, 0])).toThrow();
+  });
+
+  it('resolves the far endpoint by position and returns null for a non-endpoint', () => {
+    const graph = graphOf([
+      [0, 0],
+      [3, 4],
+    ]);
+    const edge = graph.getEdge([
+      [3, 4],
+      [0, 0],
+    ])!;
+    expect(edge.otherEnd([0, 0])!.point).toEqual([3, 4]);
+    expect(edge.otherEnd([3, 4])!.point).toEqual([0, 0]);
+    expect(edge.otherEnd(graph.getNode([3, 4])!)!.point).toEqual([0, 0]);
+    expect(edge.otherEnd(edge.source)).toBe(edge.target);
+    expect(edge.otherEnd([1, 1])).toBeNull();
+  });
+
+  it('keeps retained snapshots consistent across moveNode', () => {
+    const graph = graphOf(
+      [
+        [0, 0],
+        [1, 0],
+      ],
+      [
+        [1, 0],
+        [2, 0],
+      ],
+    );
+    const node = graph.getNode([1, 0])!;
+    const edges = graph.getIncidentEdges(node);
+    graph.moveNode([1, 0], [1, 5]);
+
+    // Retained snapshots still resolve against each other by their stored positions.
+    expect(edges.map((edge) => edge.otherEnd(node)!.point)).toEqual([
+      [0, 0],
+      [2, 0],
+    ]);
+    // The retained node resolves against current membership: nothing is at [1, 0] now.
+    expect(graph.getIncidentEdges(node)).toEqual([]);
+    const moved = graph.getNode([1, 5])!;
+    const current = graph.getIncidentEdges(moved);
+    expect(current.map((edge) => edge.otherEnd(moved)!.point)).toEqual([
+      [0, 0],
+      [2, 0],
+    ]);
+    // A current edge does not contain the old position.
+    expect(current[0]!.otherEnd(node)).toBeNull();
+  });
+
+  it('orders incident edges like getNeighborsByLeftTurn', () => {
+    const graph = graphOf(
+      [
+        [0, 0],
+        [0, 1],
+      ],
+      [
+        [0, 0],
+        [1, 0],
+      ],
+      [
+        [0, 0],
+        [-1, 0],
+      ],
+    );
+    const neighbors = graph.getNeighborsByLeftTurn([0, 0], [1, 0]).map((node) => node.point);
+    const edges = graph.getEdgesByLeftTurn([0, 0], [1, 0]);
+    expect(edges.map((edge) => edge.otherEnd([0, 0])!.point)).toEqual(neighbors);
+    expect(neighbors).toEqual([
+      [1, 0],
+      [0, 1],
+      [-1, 0],
+    ]);
+    expect(graph.getEdgesByLeftTurn([7, 7], [1, 0])).toEqual([]);
+    expect(() => graph.getEdgesByLeftTurn([0, 0], [0, 0])).toThrow();
+  });
+});
+
+describe('removal with pruneIsolated', () => {
+  const chain = () =>
+    graphOf(
+      [
+        [0, 0],
+        [10, 0],
+      ],
+      [
+        [10, 0],
+        [20, 0],
+      ],
+    );
+
+  it('keeps orphaned neighbors by default', () => {
+    const graph = chain();
+    expect(graph.removeNode([10, 0])).toBe(true);
+    expect(graph.nodeCount).toBe(2);
+    expect(graph.getNodesByType('isolated')).toHaveLength(2);
+  });
+
+  it('removeNode prunes neighbors left without edges', () => {
+    const graph = chain();
+    const revision = graph.revision;
+    expect(graph.removeNode([10, 0], { pruneIsolated: true })).toBe(true);
+    expect(graph.nodeCount).toBe(0);
+    expect(graph.edgeCount).toBe(0);
+    expect(graph.revision).toBe(revision + 1);
+  });
+
+  it('keeps neighbors that still have edges and pre-existing isolated nodes', () => {
+    const graph = chain();
+    graph.addEdge([
+      [20, 0],
+      [20, 10],
+    ]);
+    graph.addNode([50, 50]);
+    const report = graph.removeNodes([[10, 0]], { pruneIsolated: true });
+    expect(report).toEqual({ removed: 1, pruned: 1 });
+    expect(graph.hasNode([0, 0])).toBe(false);
+    expect(graph.hasNode([20, 0])).toBe(true);
+    expect(graph.hasNode([50, 50])).toBe(true);
+  });
+
+  it('does not count requested nodes as pruned', () => {
+    const graph = chain();
+    expect(
+      graph.removeNodes(
+        [
+          [10, 0],
+          [0, 0],
+        ],
+        { pruneIsolated: true },
+      ),
+    ).toEqual({
+      removed: 2,
+      pruned: 1,
+    });
+    expect(graph.nodeCount).toBe(0);
+  });
+
+  it('removeEdge(s) prune endpoints that lost their last edge', () => {
+    const graph = chain();
+    graph.addNode([50, 50]);
+    expect(
+      graph.removeEdge(
+        [
+          [0, 0],
+          [10, 0],
+        ],
+        { pruneIsolated: true },
+      ),
+    ).toBe(true);
+    expect(graph.hasNode([0, 0])).toBe(false);
+    expect(graph.hasNode([10, 0])).toBe(true);
+
+    const report = graph.removeEdges(
+      [
+        [
+          [10, 0],
+          [20, 0],
+        ],
+        [
+          [1, 1],
+          [2, 2],
+        ],
+      ],
+      { pruneIsolated: true },
+    );
+    expect(report).toEqual({ removed: 1, pruned: 2 });
+    expect(graph.getNodes().map((node) => node.point)).toEqual([[50, 50]]);
+  });
+
+  it('returns plain counts without the option and reports zero when nothing is pruned', () => {
+    const graph = chain();
+    expect(graph.removeEdges([], { pruneIsolated: true })).toEqual({ removed: 0, pruned: 0 });
+    expect(
+      graph.removeEdges(
+        [
+          [
+            [0, 0],
+            [10, 0],
+          ],
+        ],
+        { pruneIsolated: false },
+      ),
+    ).toBe(1);
+    expect(graph.nodeCount).toBe(3);
+  });
+
+  it('rejects a non-boolean option before mutation', () => {
+    const graph = chain();
+    expect(() => graph.removeNode([10, 0], { pruneIsolated: 'yes' as unknown as boolean })).toThrow(
+      TypeError,
+    );
+    expect(graph.edgeCount).toBe(2);
+  });
+});

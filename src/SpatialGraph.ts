@@ -31,7 +31,7 @@ import {
 } from './utils/geometry.js';
 import { projectPoint } from './utils/projection.js';
 import { intersectSegments } from './utils/intersection.js';
-import { decompose } from './algorithms/traversal.js';
+import { decompose, leftTurnNeighbors, walkLeftTurn } from './algorithms/traversal.js';
 import { shortestPath } from './algorithms/routing.js';
 import { PathAlgorithm } from './types.js';
 import { nearestKey } from './algorithms/nearest.js';
@@ -55,6 +55,7 @@ import type {
   JoinResult,
   LabelInput,
   MutationReport,
+  NearestEdgeOptions,
   NearestEdgeResult,
   NearestNodeOptions,
   NearbyMergeResult,
@@ -66,6 +67,8 @@ import type {
   Point2D,
   PolylineInsertResult,
   PolylineOptions,
+  RemovalReport,
+  RemoveOptions,
   RouteResult,
   Segment2D,
   SpatialGraphConfig,
@@ -75,7 +78,24 @@ import type {
   SplitResult,
   Vector2D,
   TraversalCallback,
+  WalkEdgesCallback,
+  WalkEdgesOptions,
 } from './types.js';
+
+/** Optional nonnegative number; NaN, negatives and non-numbers throw. */
+function nonnegativeOption<T extends number | null>(
+  value: unknown,
+  name: string,
+  fallback: T,
+): number | T {
+  if (value === undefined) {
+    return fallback;
+  }
+  if (typeof value !== 'number' || Number.isNaN(value) || value < 0) {
+    throw new RangeError(`${name} must be a nonnegative number.`);
+  }
+  return value;
+}
 
 const VIRTUAL_SOURCE_KEY = '@from';
 const VIRTUAL_TARGET_KEY = '@to';
@@ -390,6 +410,22 @@ export class SpatialGraph<N extends object = NodeAttributes, E extends object = 
     return this.#graph.neighbors(key).map((key) => this.nodeSnapshot(key));
   }
 
+  /**
+   * Edges incident to the node, in the same Graphology adjacency order as getNeighbors;
+   * [] when the node is absent. Node snapshots are shared within the result.
+   * @throws For invalid coordinates/options.
+   */
+  getIncidentEdges(node: NodeInput<N>): SpatialEdge<N, E>[] {
+    const key = this.keyOf(node);
+
+    if (!this.#graph.hasNode(key)) {
+      return [];
+    }
+
+    const cache = new Map<string, SpatialNode<N>>();
+    return this.#graph.edges(key).map((edge) => this.edgeSnapshot(edge, cache));
+  }
+
   /** Classification now; null when absent. @throws For invalid coordinates/options. */
   getNodeType(node: NodeInput<N>): NodeType | null {
     const key = this.keyOf(node);
@@ -456,23 +492,42 @@ export class SpatialGraph<N extends object = NodeAttributes, E extends object = 
   }
 
   /**
-   * Remove a node and its incident edges; false when absent.
+   * Remove a node and its incident edges; false when absent. With
+   * `pruneIsolated`, neighbors left without edges are removed too.
    * @throws For invalid coordinates/options.
    */
-  removeNode(node: NodeInput<N>): boolean {
-    return this.removeNodes([node]) > 0;
+  removeNode(node: NodeInput<N>, options: RemoveOptions = {}): boolean {
+    return this.removeNodeReport([node], options).removed > 0;
   }
 
-  /** Remove nodes atomically; returns the number removed. @throws For invalid coordinates. */
-  removeNodes(nodes: readonly NodeInput<N>[]): number {
+  /**
+   * Remove nodes and their incident edges atomically; returns the number of
+   * existing nodes removed. With `pruneIsolated: true`, also removes neighbors
+   * this call left with degree 0 and returns a {@link RemovalReport}.
+   * @throws For invalid coordinates.
+   */
+  removeNodes(nodes: readonly NodeInput<N>[]): number;
+
+  removeNodes(
+    nodes: readonly NodeInput<N>[],
+    options: RemoveOptions & { pruneIsolated: true },
+  ): RemovalReport;
+
+  removeNodes(nodes: readonly NodeInput<N>[], options?: RemoveOptions): number | RemovalReport;
+
+  removeNodes(nodes: readonly NodeInput<N>[], options: RemoveOptions = {}): number | RemovalReport {
+    const report = this.removeNodeReport(nodes, options);
+    return options.pruneIsolated ? report : report.removed;
+  }
+
+  private removeNodeReport(nodes: readonly NodeInput<N>[], options: RemoveOptions): RemovalReport {
     return this.guarded(() => {
       const keys = [...new Set(nodes.map((node) => this.keyOf(node)))].filter((key) =>
         this.#graph.hasNode(key),
       );
       const plan = emptyPlan<N, E>();
       plan.removeNodes = keys;
-      this.apply(plan);
-      return keys.length;
+      return this.applyRemoval(plan, options);
     });
   }
 
@@ -575,9 +630,8 @@ export class SpatialGraph<N extends object = NodeAttributes, E extends object = 
    * end node). Each run is then split where it crosses or touches existing edges, nodes and its
    * own earlier runs. Crossings within tolerance of a run end or of each other merge into one
    * node, so existing edges may bend by up to `tolerance`. Collinear overlaps reuse the existing
-   * edge and keep its attributes; edges outside the stroke's reach are never touched. A tolerance
-   * that is large next to nearby features can bend pieces across edges the original run missed;
-   * planarize() remains the global pass.
+   * edge and keep its attributes; edges outside the stroke's reach are never touched. Bent pieces
+   * are then noded exactly against each other and nearby edges, so no crossing is left behind.
    * @throws Before mutation for fewer than two points, invalid coordinates, tolerance or
    * attributes, or when a snapped point rounds farther than `tolerance` off its edge.
    */
@@ -615,14 +669,22 @@ export class SpatialGraph<N extends object = NodeAttributes, E extends object = 
         return point;
       };
 
-      const nearestRegistered = (point: Point2D): Point2D | null => {
+      // Merge only into a stroke point that still lies on every segment of the contact.
+      const nearestRegistered = (
+        point: Point2D,
+        segments: readonly Segment2D[],
+      ): Point2D | null => {
         let best: Point2D | null = null;
         let bestDistance = Infinity;
 
         for (const candidate of registry.values()) {
           const d = distance(point, candidate);
 
-          if (d <= tolerance && d < bestDistance) {
+          if (
+            d <= tolerance &&
+            d < bestDistance &&
+            segments.every((segment) => projectPoint(candidate, segment).distance <= tolerance)
+          ) {
             best = candidate;
             bestDistance = d;
           }
@@ -648,7 +710,9 @@ export class SpatialGraph<N extends object = NodeAttributes, E extends object = 
 
       // Existing nodes keep their identity; other contacts merge into stroke points nearby.
       const resolve = (raw: Point2D, segments: readonly Segment2D[]): Point2D =>
-        register(existingNode(raw) ?? nearestRegistered(raw) ?? onSegments(raw, segments));
+        register(
+          existingNode(raw) ?? nearestRegistered(raw, segments) ?? onSegments(raw, segments),
+        );
 
       const edgeCutList = (key: string): Point2D[] => {
         const list = edgeCuts.get(key) ?? [];
@@ -735,9 +799,12 @@ export class SpatialGraph<N extends object = NodeAttributes, E extends object = 
           if (result.type === 'none') {
             return [];
           }
-          return (result.type === 'point' ? [result.point] : [...result.endpoints]).map((raw) =>
-            resolve(raw, [run, other]),
-          );
+          // Parametric slack can extrapolate near-parallel lines; keep only real contacts.
+          return (result.type === 'point' ? [result.point] : [...result.endpoints])
+            .filter((raw) =>
+              [run, other].every((segment) => projectPoint(raw, segment).distance <= tolerance),
+            )
+            .map((raw) => resolve(raw, [run, other]));
         };
 
         for (const key of this.#edgeIndex.search(bounds(run, tolerance))) {
@@ -788,18 +855,122 @@ export class SpatialGraph<N extends object = NodeAttributes, E extends object = 
         });
       }
 
-      // 3. Plan the split pieces of existing edges, then the stroke's pieces.
-      const pieces = (segment: Segment2D, cuts: readonly Point2D[]): Segment2D[] => {
-        const unique = new Map([...segment, ...cuts].map((point) => [pointKey(point), point]));
-        const ordered = [...unique.values()].sort(
-          (a, b) => projectPoint(a, segment).t - projectPoint(b, segment).t,
+      // 3. Order each segment's cuts into a chain of points.
+      const chainOf = (segment: Segment2D, cuts: readonly Point2D[]): Point2D[] => {
+        const ends = new Set(segment.map(pointKey));
+        const inner = new Map(
+          cuts
+            .filter((point) => !ends.has(pointKey(point)))
+            .map((point) => [pointKey(point), point]),
         );
-        const startKey = pointKey(segment[0]);
-        const endKey = pointKey(segment[1]);
-        const inner = ordered.filter((p) => ![startKey, endKey].includes(pointKey(p)));
-        const sequence = [segment[0], ...inner, segment[1]];
-        return sequence.slice(1).map((point, i): Segment2D => [sequence[i]!, point]);
+        return [
+          segment[0],
+          ...[...inner.values()].sort(
+            (x, y) => projectPoint(x, segment).t - projectPoint(y, segment).t,
+          ),
+          segment[1],
+        ];
       };
+      const edgeChains = new Map<string, Point2D[]>();
+      for (const [key, cuts] of edgeCuts) {
+        edgeChains.set(key, chainOf(this.segment(key), cuts));
+      }
+      const runChains = runs.map((run, index) => (run ? chainOf(run, runCuts[index]!) : null));
+
+      // 4. Merged contacts bend pieces by up to tolerance, so node the bent pieces exactly
+      // against each other and nearby edges until no crossing remains.
+      const exact = this.positionTolerance;
+      const exactPoint = (raw: Point2D, segments: readonly Segment2D[]): Point2D => {
+        const near = [...nodesNear([raw, raw]), ...registry.values()].find(
+          (candidate) => distance(candidate, raw) <= exact,
+        );
+        return register(near ?? existingNode(raw) ?? onSegments(raw, segments));
+      };
+      for (let pass = 0; pass < 16; pass++) {
+        type Piece = { chain: Point2D[]; index: number; segment: Segment2D; fresh: boolean };
+        const all: Piece[] = [];
+        const collect = (chain: Point2D[], original: Segment2D | null) => {
+          for (let index = 0; index + 1 < chain.length; index++) {
+            const segment: Segment2D = [chain[index]!, chain[index + 1]!];
+            const fresh =
+              original === null ||
+              segment.some((point) => projectPoint(point, original).distance > exact);
+            all.push({ chain, index, segment, fresh });
+          }
+        };
+        for (const [key, chain] of edgeChains) {
+          collect(chain, this.segment(key));
+        }
+        for (const chain of runChains) {
+          if (chain) {
+            collect(chain, null);
+          }
+        }
+
+        const inserts = new Map<Point2D[], Map<number, Point2D[]>>();
+        const insert = (piece: Piece, point: Point2D) => {
+          if (piece.segment.some((end) => pointKey(end) === pointKey(point))) {
+            return;
+          }
+          const byIndex = inserts.get(piece.chain) ?? new Map<number, Point2D[]>();
+          inserts.set(piece.chain, byIndex);
+          byIndex.set(piece.index, [...(byIndex.get(piece.index) ?? []), point]);
+        };
+        const node = (first: Piece, second: Piece) => {
+          const result = intersectSegments(first.segment, second.segment, exact);
+
+          if (result.type === 'none') {
+            return;
+          }
+          for (const raw of result.type === 'point' ? [result.point] : result.endpoints) {
+            if (
+              [first, second].every(({ segment }) => projectPoint(raw, segment).distance <= exact)
+            ) {
+              const point = exactPoint(raw, [first.segment, second.segment]);
+              insert(first, point);
+              insert(second, point);
+            }
+          }
+        };
+
+        all.forEach((first, i) => {
+          for (const second of all.slice(i + 1)) {
+            if (first.fresh || second.fresh) {
+              node(first, second);
+            }
+          }
+          if (!first.fresh) {
+            return;
+          }
+          for (const key of this.#edgeIndex.search(bounds(first.segment, exact))) {
+            if (!edgeChains.has(key)) {
+              const chain = [...this.segment(key)];
+              node(first, { chain, index: 0, segment: this.segment(key), fresh: false });
+              if (inserts.has(chain)) {
+                edgeChains.set(key, chain);
+              }
+            }
+          }
+        });
+        if (!inserts.size) {
+          break;
+        }
+        for (const [chain, byIndex] of inserts) {
+          for (const index of [...byIndex.keys()].sort((x, y) => y - x)) {
+            const [start, end] = [chain[index]!, chain[index + 1]!];
+            const points = [...new Map(byIndex.get(index)!.map((p) => [pointKey(p), p])).values()];
+            chain.splice(
+              index + 1,
+              0,
+              ...points.sort(
+                (x, y) => projectPoint(x, [start, end]).t - projectPoint(y, [start, end]).t,
+              ),
+            );
+          }
+        }
+      }
+      const piecesOf = (chain: readonly Point2D[]): Segment2D[] =>
+        chain.slice(1).map((point, i): Segment2D => [chain[i]!, point]);
 
       const plan = emptyPlan<N, E>();
       const removed = new Set<string>();
@@ -815,9 +986,8 @@ export class SpatialGraph<N extends object = NodeAttributes, E extends object = 
         return key !== undefined && !removed.has(key) ? key : undefined;
       };
 
-      const sortedEdges = [...edgeCuts.keys()].sort(compareKeys);
-      for (const key of sortedEdges) {
-        const parts = pieces(this.segment(key), edgeCuts.get(key)!);
+      for (const key of [...edgeChains.keys()].sort(compareKeys)) {
+        const parts = piecesOf(edgeChains.get(key)!);
 
         if (parts.length > 1) {
           removed.add(key);
@@ -852,11 +1022,11 @@ export class SpatialGraph<N extends object = NodeAttributes, E extends object = 
 
       const added: Segment2D[] = [];
       const strokeNodes = new Set<string>();
-      runs.forEach((run, index) => {
-        if (!run) {
+      runChains.forEach((chain) => {
+        if (!chain) {
           return;
         }
-        for (const part of pieces(run, runCuts[index]!)) {
+        for (const part of piecesOf(chain)) {
           const [source, target] = part.map(pointKey) as [string, string];
           const pair = pairKey(source, target);
           strokeNodes.add(source);
@@ -997,15 +1167,41 @@ export class SpatialGraph<N extends object = NodeAttributes, E extends object = 
   }
 
   /**
-   * Remove an edge, leaving endpoints; false when absent.
+   * Remove an edge, leaving endpoints unless `pruneIsolated` is set and the
+   * edge was their last one; false when absent.
    * @throws For invalid coordinates/options.
    */
-  removeEdge(edge: EdgeInput<N, E>): boolean {
-    return this.removeEdges([edge]) > 0;
+  removeEdge(edge: EdgeInput<N, E>, options: RemoveOptions = {}): boolean {
+    return this.removeEdgeReport([edge], options).removed > 0;
   }
 
-  /** Atomic removal; number of existing edges removed. @throws For invalid coordinates. */
-  removeEdges(edges: readonly EdgeInput<N, E>[]): number {
+  /**
+   * Remove edges atomically; returns the number of existing edges removed. With
+   * `pruneIsolated: true`, also removes endpoints this call left with degree 0
+   * and returns a {@link RemovalReport}.
+   * @throws For invalid coordinates.
+   */
+  removeEdges(edges: readonly EdgeInput<N, E>[]): number;
+
+  removeEdges(
+    edges: readonly EdgeInput<N, E>[],
+    options: RemoveOptions & { pruneIsolated: true },
+  ): RemovalReport;
+
+  removeEdges(edges: readonly EdgeInput<N, E>[], options?: RemoveOptions): number | RemovalReport;
+
+  removeEdges(
+    edges: readonly EdgeInput<N, E>[],
+    options: RemoveOptions = {},
+  ): number | RemovalReport {
+    const report = this.removeEdgeReport(edges, options);
+    return options.pruneIsolated ? report : report.removed;
+  }
+
+  private removeEdgeReport(
+    edges: readonly EdgeInput<N, E>[],
+    options: RemoveOptions,
+  ): RemovalReport {
     return this.guarded(() => {
       const plan = emptyPlan<N, E>();
       plan.removeEdges = [
@@ -1013,9 +1209,42 @@ export class SpatialGraph<N extends object = NodeAttributes, E extends object = 
           edges.map((edge) => this.edgeKey(edge)).filter((key): key is string => key !== undefined),
         ),
       ];
-      this.apply(plan);
-      return plan.removeEdges.length;
+      return this.applyRemoval(plan, options);
     });
+  }
+
+  /** Apply a removal-only plan, optionally adding endpoints it leaves isolated. */
+  private applyRemoval(plan: MutationPlan<N, E>, options: RemoveOptions): RemovalReport {
+    if (options.pruneIsolated !== undefined && typeof options.pruneIsolated !== 'boolean') {
+      throw new TypeError('pruneIsolated must be a boolean.');
+    }
+
+    const removed = plan.removeNodes.length + plan.removeEdges.length;
+    let pruned = 0;
+
+    if (options.pruneIsolated) {
+      const removedNodes = new Set(plan.removeNodes);
+      const removedEdges = new Set([
+        ...plan.removeEdges,
+        ...plan.removeNodes.flatMap((node) => this.#graph.edges(node)),
+      ]);
+      const orphans = new Set<string>();
+
+      for (const edge of removedEdges) {
+        for (const node of this.#graph.extremities(edge)) {
+          if (
+            !removedNodes.has(node) &&
+            this.#graph.edges(node).every((incident) => removedEdges.has(incident))
+          ) {
+            orphans.add(node);
+          }
+        }
+      }
+      pruned = orphans.size;
+      plan.removeNodes = [...plan.removeNodes, ...orphans];
+    }
+    this.apply(plan);
+    return { removed, pruned };
   }
 
   /** Clear all nodes and edges; graph metadata and coordinate policy remain. */
@@ -1282,23 +1511,64 @@ export class SpatialGraph<N extends object = NodeAttributes, E extends object = 
   }
 
   /**
-   * Indexed exact nearest segment/projection; null for no edges. Geometry is never snapped to the
-   * grid.
-   * @throws For invalid coordinates/options.
+   * Indexed exact nearest eligible segment/projection; null when no edge passes every option.
+   * Geometry is never snapped to the grid. Exclusions accept coordinates or snapshots, resolve
+   * against this graph's precision and ignore absent entries. maxDistance is inclusive.
+   * endpointTolerance rejects projections at or within that distance of either endpoint.
+   * filter receives snapshots under the callback guard. Equal-distance ties follow insertion order.
+   * Pass scan to compare the reference algorithm with the same options.
+   * @throws For invalid coordinates/options, filter failure, or mutation inside filter.
    */
   findNearestEdge(
     point: Point2D,
-    options: {
-      scan?: boolean;
-    } = {},
+    options: NearestEdgeOptions<N, E> = {},
   ): NearestEdgeResult<N, E> | null {
     canonicalPoint(point, null);
+    const maxDistance = nonnegativeOption(options.maxDistance, 'maxDistance', Infinity);
+    const endpointTolerance = nonnegativeOption(
+      options.endpointTolerance,
+      'endpointTolerance',
+      null,
+    );
+    const filter = options.filter;
+    if (filter !== undefined && typeof filter !== 'function') {
+      throw new TypeError('filter must be a function; pass (edge) => boolean.');
+    }
+    for (const name of ['excludeNodes', 'excludeEdges'] as const) {
+      if (options[name] !== undefined && !Array.isArray(options[name])) {
+        throw new TypeError(`${name} must be an array of coordinates or snapshots.`);
+      }
+    }
+    const excludedNodes = new Set(options.excludeNodes?.map((node) => this.keyOf(node)));
+    const excludedEdges = new Set<string | undefined>(
+      options.excludeEdges?.map((edge) => this.edgeKey(edge)),
+    );
 
     const evaluate = (key: string) => projectPoint(point, this.segment(key)).distance;
+    const accept = (key: string): boolean => {
+      if (excludedEdges.has(key)) {
+        return false;
+      }
+      const [source, target] = this.#graph.extremities(key);
+      if (excludedNodes.has(source) || excludedNodes.has(target)) {
+        return false;
+      }
+      if (endpointTolerance !== null) {
+        const segment = this.segment(key);
+        const projected = projectPoint(point, segment).point;
+        if (
+          distance(projected, segment[0]) <= endpointTolerance ||
+          distance(projected, segment[1]) <= endpointTolerance
+        ) {
+          return false;
+        }
+      }
+      return filter === undefined || Boolean(this.callback(() => filter(this.edgeSnapshot(key))));
+    };
 
     const key = options.scan
-      ? nearestKey(this.#graph.edges(), evaluate)
-      : this.#edgeIndex.nearest(point, evaluate);
+      ? nearestKey(this.#graph.edges(), evaluate, accept, maxDistance)
+      : this.#edgeIndex.nearest(point, evaluate, accept, maxDistance);
     if (key === null) {
       return null;
     }
@@ -1543,25 +1813,74 @@ export class SpatialGraph<N extends object = NodeAttributes, E extends object = 
    * @throws For invalid/zero direction.
    */
   getNeighborsByLeftTurn(node: NodeInput<N>, incoming: Vector2D): SpatialNode<N>[] {
-    canonicalPoint(incoming, null);
-    if (Math.hypot(...incoming) === 0) {
-      throw new Error('Incoming direction must be nonzero; pass a direction vector.');
-    }
+    validateDirection(incoming);
+    const key = this.keyOf(node);
 
-    const center = this.getNode(node);
-
-    if (!center) {
+    if (!this.#graph.hasNode(key)) {
       return [];
     }
 
-    const heading = Math.atan2(incoming[1], incoming[0]);
+    return leftTurnNeighbors(this.#graph, key, incoming, this.storedPoint).map((neighbor) =>
+      this.nodeSnapshot(neighbor),
+    );
+  }
 
-    const turn = (neighbor: SpatialNode<N>) => {
-      const v = vector(center.point, neighbor.point);
-      return (Math.atan2(v[1], v[0]) - heading + 2 * Math.PI) % (2 * Math.PI);
-    };
+  /**
+   * Incident edges ordered like getNeighborsByLeftTurn, by the far endpoint's
+   * counterclockwise turn from a direction vector; [] when missing.
+   * @throws For invalid/zero direction or invalid coordinates/options.
+   */
+  getEdgesByLeftTurn(node: NodeInput<N>, incoming: Vector2D): SpatialEdge<N, E>[] {
+    validateDirection(incoming);
+    const key = this.keyOf(node);
 
-    return this.getNeighbors(center).sort((a, b) => turn(a) - turn(b));
+    if (!this.#graph.hasNode(key)) {
+      return [];
+    }
+
+    const cache = new Map<string, SpatialNode<N>>();
+    return leftTurnNeighbors(this.#graph, key, incoming, this.storedPoint).map((neighbor) =>
+      this.edgeSnapshot(this.#graph.edge(key, neighbor)!, cache),
+    );
+  }
+
+  private storedPoint = (key: string): Point2D => pointOf(this.#graph.getNodeAttributes(key));
+
+  /**
+   * Depth-first walk visiting each edge once, taking the first unvisited edge in
+   * `getNeighborsByLeftTurn` order at every node. Components follow `getConnectedComponents()`;
+   * each starts at `options.start` when it is in that component, otherwise at its first node.
+   * The first turn is measured from `options.heading` (default `[1, 0]`), later turns from the
+   * walking direction. Returning true stops expansion past `to`; edges reachable only through it
+   * are not visited. No visits for a graph without edges.
+   * @throws For an invalid callback, start or zero heading, callback failure, or mutation/nested
+   * traversal in callbacks.
+   */
+  walkEdges(callback: WalkEdgesCallback<N, E>, options: WalkEdgesOptions<N> = {}): void {
+    this.guarded(() => {
+      if (typeof callback !== 'function') {
+        throw new TypeError(
+          'Walk callback must be a function; pass (edge, from, to, depth) => { ... }.',
+        );
+      }
+      const heading = options.heading ?? [1, 0];
+      validateDirection(heading);
+      const start = options.start === undefined ? undefined : this.keyOf(options.start);
+      const cache = new Map<string, SpatialNode<N>>();
+      const visited = new Set<string>();
+      const visit = (edge: string, from: string, to: string, depth: number) =>
+        callback(
+          this.edgeSnapshot(edge, cache),
+          this.nodeSnapshot(from, cache),
+          this.nodeSnapshot(to, cache),
+          depth,
+        );
+
+      for (const component of connectedComponents(this.#graph)) {
+        const root = start !== undefined && component.includes(start) ? start : component[0]!;
+        walkLeftTurn(this.#graph, root, heading, visited, this.storedPoint, visit);
+      }
+    });
   }
 
   /**
@@ -2371,5 +2690,12 @@ export class SpatialGraph<N extends object = NodeAttributes, E extends object = 
     }
     graph.addEdges(records);
     return graph;
+  }
+}
+
+function validateDirection(direction: Vector2D): void {
+  canonicalPoint(direction, null);
+  if (Math.hypot(...direction) === 0) {
+    throw new Error('Incoming direction must be nonzero; pass a direction vector.');
   }
 }

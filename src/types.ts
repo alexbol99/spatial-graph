@@ -29,6 +29,26 @@ export type TraversalCallback<N extends object = NodeAttributes> = (
   node: SpatialNode<N>,
   depth: number,
 ) => boolean | void;
+/**
+ * Synchronous edge-walk visitor. `from` and `to` give the walking direction; `depth` counts edges
+ * on the current walk before this one. True stops expansion past `to`, not the whole walk.
+ */
+export type WalkEdgesCallback<
+  N extends object = NodeAttributes,
+  E extends object = EdgeAttributes,
+> = (
+  edge: SpatialEdge<N, E>,
+  from: SpatialNode<N>,
+  to: SpatialNode<N>,
+  depth: number,
+) => boolean | void;
+/** Where a left-turn edge walk starts and which direction its first turn is measured from. */
+export interface WalkEdgesOptions<N extends object = NodeAttributes> {
+  /** Start of the walk in its component; missing starts and other components use their first node. */
+  start?: NodeInput<N>;
+  /** Nonzero incoming direction for the first turn; defaults to [1, 0]. */
+  heading?: Vector2D;
+}
 export type EdgeInput<N extends object = NodeAttributes, E extends object = EdgeAttributes> =
   | Segment2D
   | SpatialEdge<N, E>;
@@ -106,6 +126,21 @@ export interface MutationReport {
   collapsedEdges: number;
   mergedEdges: number;
 }
+/** Options for removeNode(s)/removeEdge(s). */
+export interface RemoveOptions {
+  /**
+   * Also remove nodes that this call left with degree 0. Nodes that were already
+   * isolated before the call, such as ones created with addNode, are kept.
+   */
+  pruneIsolated?: boolean;
+}
+/** Result of removeNodes/removeEdges with `pruneIsolated: true`. */
+export interface RemovalReport {
+  /** Requested nodes or edges that existed and were removed. */
+  removed: number;
+  /** Nodes removed because this call left them isolated. */
+  pruned: number;
+}
 export interface SplitOptions<N extends object = NodeAttributes, E extends object = EdgeAttributes>
   extends ConflictOptions<N, E> {
   splitAttributes?: (edge: SpatialEdge<N, E>, endpoints: Segment2D, index: 0 | 1) => E;
@@ -124,6 +159,34 @@ export interface JoinResult<N extends object = NodeAttributes, E extends object 
   changed: boolean;
   reason?: 'missing' | 'degree' | 'bend' | 'connected';
   edge: SpatialEdge<N, E> | null;
+}
+/**
+ * Indexed nearest-edge query. Every criterion applies equally to the index and the reference scan;
+ * an edge must pass all of them. Node and edge exclusions resolve by canonical coordinates.
+ */
+export interface NearestEdgeOptions<
+  N extends object = NodeAttributes,
+  E extends object = EdgeAttributes,
+> {
+  /** Use the exact reference scan instead of the spatial index. */
+  scan?: boolean;
+  /** Inclusive nonnegative search radius; null when no eligible edge is this close. */
+  maxDistance?: number;
+  /** Skip edges incident to these coordinates or snapshots; absent nodes are ignored. */
+  excludeNodes?: readonly NodeInput<N>[];
+  /** Skip these segments or snapshots in either orientation; absent edges are ignored. */
+  excludeEdges?: readonly EdgeInput<N, E>[];
+  /**
+   * Keep only edges for which this returns true. It runs synchronously under the callback mutation
+   * guard and only for candidates that pass the other criteria and would become the nearest so far.
+   */
+  filter?: (edge: SpatialEdge<N, E>) => boolean;
+  /**
+   * Nonnegative distance from the projected point to either endpoint at or under which a
+   * candidate is rejected, so endpoint hits defer to nodes. 0 rejects exact endpoint projections
+   * only; zero-length edges are always rejected when set.
+   */
+  endpointTolerance?: number;
 }
 export interface NearestEdgeResult<
   N extends object = NodeAttributes,
