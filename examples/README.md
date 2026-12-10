@@ -20,6 +20,7 @@ Read the first three before editing a graph; choose the rest by the task at hand
 | [edge-walk.ts](edge-walk.ts) | Incident edges in neighbor order, far endpoint by position, a left-turn walk over edges, missing nodes and snapshots retained across a move |
 | [left-turn-walk.ts](left-turn-walk.ts) | `walkEdges`: depth-first edge walk in left-turn order, edge numbering from a start and heading, depth along the walk, pruning past a node, mutation guard |
 | [snap-and-connect.ts](snap-and-connect.ts) | Project, split, then connect a spur; missing/endpoint projections and replacement of the old edge |
+| [draw-stroke.ts](draw-stroke.ts) | Locally noded stroke insertion: vertex snapping, crossings split in one revision, distant edges untouched, split reports for caller metadata, closed and collapsed runs |
 | [nearest-edge.ts](nearest-edge.ts) | Snapping options: own-edge exclusion, inclusive maximum distance, endpoint deferral to nodes, attribute filter, either-orientation edge exclusion and reference-scan parity |
 | [nearest-node.ts](nearest-node.ts) | Indexed node exclusion with coordinates/snapshots, reference-scan parity, empty results and canonical precision |
 | [drop-node.ts](drop-node.ts) | Snapping drops in one revision: split a nearby edge and join it, merge into a nearby node, plain move, nonmutating `snapPoint` preview |

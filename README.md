@@ -1,10 +1,10 @@
 # @flatten-js/spatial-graph
 
 A 2D graph for routing, drawings, and line networks. Crossings become connected
-nodes only when you explicitly split edges or call `planarize()`. Nodes occupy
-canonical `[x, y]` coordinates; edges are straight segments. SpatialGraph owns
-a private Graphology graph and mutable RBush indexes. Queries return immutable
-`SpatialNode` and `SpatialEdge` snapshots.
+nodes only when you explicitly split edges, insert with `addPolyline()` or call
+`planarize()`. Nodes occupy canonical `[x, y]` coordinates; edges are straight
+segments. SpatialGraph owns a private Graphology graph and mutable RBush indexes.
+Queries return immutable `SpatialNode` and `SpatialEdge` snapshots.
 
 This guide describes the breaking 2.0 API. Check the installed package version
 before applying these recipes to a 1.x project; see the migration section below.
@@ -336,6 +336,57 @@ refinement to preserve insertion-order ties and extreme-coordinate correctness.
 `{ scan: true }` applies the same exclusions using the reference scan. Edge
 queries keep their exact segment-distance search; nearest bounding boxes are not a
 substitute for nearest segments. See [nearest-node.ts](examples/nearest-node.ts).
+
+**Draw a stroke (locally noded)**
+
+<!-- example: draw-stroke.ts -->
+
+```ts
+import { SpatialGraph } from '@flatten-js/spatial-graph';
+
+// Draw a stroke into an existing network: only the edges it touches are split.
+const graph = new SpatialGraph<{}, { layer: string }>();
+graph.addEdge(
+  [
+    [0, 0],
+    [10, 0],
+  ],
+  { layer: 'base' },
+);
+graph.addEdge(
+  [
+    [0, 50],
+    [10, 60],
+  ],
+  { layer: 'base' },
+); // far away and crossing nothing: never touched
+const revision = graph.revision;
+const result = graph.addPolyline(
+  [
+    [0.2, 0.1], // within tolerance of node [0, 0]: snaps to it
+    [5, 5],
+    [5, -5], // the run crosses the base edge at [5, 0]
+  ],
+  { tolerance: 0.5, attributes: { layer: 'sketch' } },
+);
+```
+
+`addPolyline(points, { tolerance, attributes?, closed? })` inserts a drawn stroke in
+one transaction and one revision, touching only edges within reach of the stroke.
+Each vertex snaps to the nearest node within `tolerance`, else onto the nearest
+edge (an edge hit within tolerance of an end snaps to that end). Each run is
+then split where it crosses or touches existing edges, existing nodes and the
+stroke's own earlier runs; crossings within tolerance of a run end or of each other
+share one node, so existing edges can bend by up to `tolerance`. Collinear overlaps
+reuse the existing edge and keep its attributes. The result reports `edges` added
+(in stroke order), `splits` (each removed edge snapshot with its current pieces,
+for carrying caller metadata onto them), `joins` (distinct nodes where the stroke
+meets the pre-existing network) and `collapsed` runs skipped because both ends
+snapped to one node. A tolerance below the graph's `positionTolerance` uses that
+instead. On a quantized graph, a contact that rounds farther than `tolerance` off
+its edge throws before mutation. Pieces bent by merged contacts are noded again
+exactly against each other and nearby edges, so the stroke leaves no crossing for
+`planarize()`. See [draw-stroke.ts](examples/draw-stroke.ts).
 
 **Drop a dragged node with snapping**
 
@@ -700,7 +751,7 @@ a component differs from the previous BFS traversal; do not use it as a route.
 | Membership and geometry | `getNode`, `getNodeByKey`, `getNodeKey`, `getEdge`, `getEdgeBetween`, `hasNode`, `hasEdge`, `getNodeType`, `getNodeDegree`, `getEdgeMidpoint`, `getEdgeLength` |
 | Collections | `getNodes`, `getEdges`, `getNodePoints`, `getEdgeSegments`, `getNeighbors`, `getIncidentEdges`, `getNodesByType`, `getJunctions`, `getStubs`, `getConnectedComponents` |
 | Metadata | `getNodeAttributes`, `getEdgeAttributes`, `mergeNodeAttributes`, `mergeEdgeAttributes`, node/edge label getters/setters, graph attribute methods |
-| Edits | `addNode`, `addEdge`, `addEdges`, `removeNode(s)`, `removeEdge(s)`, `removeStubNode`, `clear`, `moveNode(s)`, `mergeNodeInto`, `splitEdge`, `joinNode`, `collapseDegree2Node`, `union` |
+| Edits | `addNode`, `addEdge`, `addEdges`, `addPolyline`, `removeNode(s)`, `removeEdge(s)`, `removeStubNode`, `clear`, `moveNode(s)`, `mergeNodeInto`, `splitEdge`, `joinNode`, `collapseDegree2Node`, `union` |
 | Traversal | `bfs`, `bfsFromNode`, `dfs`, `dfsFromNode`, `walkEdges` |
 | Algorithms | `findNearestNode`, `findNearestEdge`, `snapPoint`, `getShortestPath`, `route`, `getPathLength`, `getLongestEdge`, `findPaths`, `findTerminalPaths`, `planarize`, `mergeNearbyNodes`, orthogonality/left-turn queries (`getNeighborsByLeftTurn`, `getEdgesByLeftTurn`) |
 | Copies and adapters | `copy`, `emptyCopy`, `nullCopy`, `getSubgraph`, `export`, `import`, `fromJSON`, `fromLegacyJSON`, Graphology/Flatten/GeoJSON methods, `fromPoints` |
