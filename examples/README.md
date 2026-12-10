@@ -22,6 +22,7 @@ Read the first three before editing a graph; choose the rest by the task at hand
 | [snap-and-connect.ts](snap-and-connect.ts) | Project, split, then connect a spur; missing/endpoint projections and replacement of the old edge |
 | [nearest-edge.ts](nearest-edge.ts) | Snapping options: own-edge exclusion, inclusive maximum distance, endpoint deferral to nodes, attribute filter, either-orientation edge exclusion and reference-scan parity |
 | [nearest-node.ts](nearest-node.ts) | Indexed node exclusion with coordinates/snapshots, reference-scan parity, empty results and canonical precision |
+| [drop-node.ts](drop-node.ts) | Snapping drops in one revision: split a nearby edge and join it, merge into a nearby node, plain move, nonmutating `snapPoint` preview |
 | [planarize.ts](planarize.ts) | Crossing geometry versus adjacency, all cuts in one edit, idempotence, edge-once path decomposition |
 | [cleanup.ts](cleanup.ts) | Explicit component/stub policy, removal counts, pruning orphaned nodes, safe joins that preserve bends, a closed cycle |
 | [proximity-graph.ts](proximity-graph.ts) | Pairwise caller-defined connections, isolated nodes, transitive nearby-node clusters whose displacement exceeds tolerance |
