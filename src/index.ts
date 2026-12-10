@@ -21,6 +21,8 @@ export type {
   BatchInsertResult,
   ConflictOptions,
   MutationReport,
+  RemoveOptions,
+  RemovalReport,
   SplitOptions,
   SplitResult,
   JoinOptions,

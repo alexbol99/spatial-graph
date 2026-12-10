@@ -120,7 +120,7 @@ getGraphAttribute/setGraphAttribute/getGraphAttributes/replaceGraphAttributes.
 | getNeighbors and subset collection queries | Array, empty when there are no matches |
 | hasNode/hasEdge | boolean |
 | removeNode/removeEdge/removeStubNode | boolean; false when absent or ineligible |
-| removeNodes/removeEdges | Number removed; 0 when none |
+| removeNodes/removeEdges | Number removed; 0 when none. With {pruneIsolated: true}: {removed, pruned} |
 | getGraphAttribute | Value or undefined |
 | addNode | Snapshot; upserts supplied metadata |
 | addEdge | {status: 'added' or 'existing', edge, endpoints}, or {status: 'collapsed', edge: null, endpoints} |
@@ -357,7 +357,10 @@ may become a shared junction. Unrepresentable grid
 crossings return unresolved points without editing. It is idempotent for
 representable intersections. Connected components include isolates. findPaths
 covers each edge once, including cycles; findTerminalPaths measures degree in
-its induced subset. joinNode preserves shape; cleanup policies such as discarding
+its induced subset. Removals keep endpoints that lose their last edge as
+isolated nodes unless {pruneIsolated: true} is passed to removeNode(s) or
+removeEdge(s); that removes only nodes the call orphaned, never isolated nodes
+that existed before it. joinNode preserves shape; cleanup policies such as discarding
 small components or repeatedly pruning stubs belong to the application.
 mergeNearbyNodes forms transitive clusters with canonical representatives;
 maxDisplacement can exceed tolerance. fromPoints uses a caller's connection rule
