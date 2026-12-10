@@ -107,15 +107,24 @@ export class SpatialIndex {
     return winner.key;
   }
 
-  /** Segment entries: retain exact geometry evaluation, not bounding-box KNN ranking. */
-  nearest(point: Point2D, evaluate: (key: string) => number): string | null {
+  /**
+   * Segment entries: retain exact geometry evaluation, not bounding-box KNN ranking. Candidates
+   * farther than limit are never accepted. accept runs only for a candidate that would become the
+   * new winner, so rejected keys cannot widen the search beyond the best accepted distance.
+   */
+  nearest(
+    point: Point2D,
+    evaluate: (key: string) => number,
+    accept: (key: string) => boolean = () => true,
+    limit = Infinity,
+  ): string | null {
     const heap = new MinHeap<Branch | IndexItem>();
     const root = this.tree.toJSON() as Branch;
     if (!this.items.size) {
       return null;
     }
     heap.push(root, boxDistance(point, root));
-    let best = Infinity;
+    let best = limit;
     let winner: IndexItem | undefined;
     while (heap.size) {
       const entry = heap.pop()!;
@@ -125,7 +134,10 @@ export class SpatialIndex {
       if ('key' in entry.value) {
         const candidate = entry.value;
         const d = evaluate(candidate.key);
-        if (!winner || d < best || (d === best && candidate.order < winner.order)) {
+        const improves = winner
+          ? d < best || (d === best && candidate.order < winner.order)
+          : d <= best;
+        if (improves && accept(candidate.key)) {
           best = d;
           winner = candidate;
         }

@@ -55,6 +55,7 @@ import type {
   JoinResult,
   LabelInput,
   MutationReport,
+  NearestEdgeOptions,
   NearestEdgeResult,
   NearestNodeOptions,
   NearbyMergeResult,
@@ -74,6 +75,21 @@ import type {
   Vector2D,
   TraversalCallback,
 } from './types.js';
+
+/** Optional nonnegative number; NaN, negatives and non-numbers throw. */
+function nonnegativeOption<T extends number | null>(
+  value: unknown,
+  name: string,
+  fallback: T,
+): number | T {
+  if (value === undefined) {
+    return fallback;
+  }
+  if (typeof value !== 'number' || Number.isNaN(value) || value < 0) {
+    throw new RangeError(`${name} must be a nonnegative number.`);
+  }
+  return value;
+}
 
 const VIRTUAL_SOURCE_KEY = '@from';
 const VIRTUAL_TARGET_KEY = '@to';
@@ -939,23 +955,64 @@ export class SpatialGraph<N extends object = NodeAttributes, E extends object = 
   }
 
   /**
-   * Indexed exact nearest segment/projection; null for no edges. Geometry is never snapped to the
-   * grid.
-   * @throws For invalid coordinates/options.
+   * Indexed exact nearest eligible segment/projection; null when no edge passes every option.
+   * Geometry is never snapped to the grid. Exclusions accept coordinates or snapshots, resolve
+   * against this graph's precision and ignore absent entries. maxDistance is inclusive.
+   * endpointTolerance rejects projections at or within that distance of either endpoint.
+   * filter receives snapshots under the callback guard. Equal-distance ties follow insertion order.
+   * Pass scan to compare the reference algorithm with the same options.
+   * @throws For invalid coordinates/options, filter failure, or mutation inside filter.
    */
   findNearestEdge(
     point: Point2D,
-    options: {
-      scan?: boolean;
-    } = {},
+    options: NearestEdgeOptions<N, E> = {},
   ): NearestEdgeResult<N, E> | null {
     canonicalPoint(point, null);
+    const maxDistance = nonnegativeOption(options.maxDistance, 'maxDistance', Infinity);
+    const endpointTolerance = nonnegativeOption(
+      options.endpointTolerance,
+      'endpointTolerance',
+      null,
+    );
+    const filter = options.filter;
+    if (filter !== undefined && typeof filter !== 'function') {
+      throw new TypeError('filter must be a function; pass (edge) => boolean.');
+    }
+    for (const name of ['excludeNodes', 'excludeEdges'] as const) {
+      if (options[name] !== undefined && !Array.isArray(options[name])) {
+        throw new TypeError(`${name} must be an array of coordinates or snapshots.`);
+      }
+    }
+    const excludedNodes = new Set(options.excludeNodes?.map((node) => this.keyOf(node)));
+    const excludedEdges = new Set<string | undefined>(
+      options.excludeEdges?.map((edge) => this.edgeKey(edge)),
+    );
 
     const evaluate = (key: string) => projectPoint(point, this.segment(key)).distance;
+    const accept = (key: string): boolean => {
+      if (excludedEdges.has(key)) {
+        return false;
+      }
+      const [source, target] = this.#graph.extremities(key);
+      if (excludedNodes.has(source) || excludedNodes.has(target)) {
+        return false;
+      }
+      if (endpointTolerance !== null) {
+        const segment = this.segment(key);
+        const projected = projectPoint(point, segment).point;
+        if (
+          distance(projected, segment[0]) <= endpointTolerance ||
+          distance(projected, segment[1]) <= endpointTolerance
+        ) {
+          return false;
+        }
+      }
+      return filter === undefined || Boolean(this.callback(() => filter(this.edgeSnapshot(key))));
+    };
 
     const key = options.scan
-      ? nearestKey(this.#graph.edges(), evaluate)
-      : this.#edgeIndex.nearest(point, evaluate);
+      ? nearestKey(this.#graph.edges(), evaluate, accept, maxDistance)
+      : this.#edgeIndex.nearest(point, evaluate, accept, maxDistance);
     if (key === null) {
       return null;
     }

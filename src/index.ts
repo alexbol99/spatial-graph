@@ -25,6 +25,7 @@ export type {
   SplitResult,
   JoinOptions,
   JoinResult,
+  NearestEdgeOptions,
   NearestEdgeResult,
   SpatialPath,
   PathOptions,

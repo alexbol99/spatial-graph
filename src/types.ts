@@ -125,6 +125,34 @@ export interface JoinResult<N extends object = NodeAttributes, E extends object 
   reason?: 'missing' | 'degree' | 'bend' | 'connected';
   edge: SpatialEdge<N, E> | null;
 }
+/**
+ * Indexed nearest-edge query. Every criterion applies equally to the index and the reference scan;
+ * an edge must pass all of them. Node and edge exclusions resolve by canonical coordinates.
+ */
+export interface NearestEdgeOptions<
+  N extends object = NodeAttributes,
+  E extends object = EdgeAttributes,
+> {
+  /** Use the exact reference scan instead of the spatial index. */
+  scan?: boolean;
+  /** Inclusive nonnegative search radius; null when no eligible edge is this close. */
+  maxDistance?: number;
+  /** Skip edges incident to these coordinates or snapshots; absent nodes are ignored. */
+  excludeNodes?: readonly NodeInput<N>[];
+  /** Skip these segments or snapshots in either orientation; absent edges are ignored. */
+  excludeEdges?: readonly EdgeInput<N, E>[];
+  /**
+   * Keep only edges for which this returns true. It runs synchronously under the callback mutation
+   * guard and only for candidates that pass the other criteria and would become the nearest so far.
+   */
+  filter?: (edge: SpatialEdge<N, E>) => boolean;
+  /**
+   * Nonnegative distance from the projected point to either endpoint at or under which a
+   * candidate is rejected, so endpoint hits defer to nodes. 0 rejects exact endpoint projections
+   * only; zero-length edges are always rejected when set.
+   */
+  endpointTolerance?: number;
+}
 export interface NearestEdgeResult<
   N extends object = NodeAttributes,
   E extends object = EdgeAttributes,
