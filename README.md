@@ -161,7 +161,9 @@ stationary destination metadata wins; otherwise the smallest canonical source
 key wins conflicting fields. Edge conflicts use canonical original endpoint
 pairs. Nonconflicting metadata is combined. `moveNodes`, `mergeNodeInto`, and
 `union` accept custom conflict callbacks and report merged/collapsed elements.
-Callbacks receive copied top-level dictionaries during planning.
+Callbacks receive copied top-level dictionaries during planning. A merged edge
+keeps the winner's direction; `mergeEdgeAttributes` also receives
+`{ endpoints, reversed }` (2.2).
 
 `splitEdge` validates both the proposed point and its canonical insertion
 position against the segment before deleting anything. Endpoint and missing
@@ -173,7 +175,8 @@ Existing replacement edges win conflicts by default.
 neighbors. It reports why a join is skipped. `collapseDegree2Node` explicitly
 allows changing a bend or collapsing a triangle. `joinAttributes` customizes
 metadata reconciliation; the default preserves the smallest original endpoint
-pair's conflicting fields. These operations report the resulting edge.
+pair's conflicting fields, and the joined edge keeps that edge's direction
+(2.2). These operations report the resulting edge.
 
 ## Recipes
 
@@ -437,6 +440,266 @@ its `t` along `edge.endpoints`, and the `distance`. Tolerances below
 `positionTolerance` use it instead. On a quantized graph, a split point that
 rounds farther than the tolerance off its edge throws before mutation. See
 [drop-node.ts](examples/drop-node.ts).
+
+**Shift straight runs square to themselves (2.2)**
+
+<!-- example: shift-edges.ts -->
+
+```ts
+import { SpatialGraph } from '@flatten-js/spatial-graph';
+
+// Move a straight run of edges square to itself; the lines joined to it only stretch.
+const graph = new SpatialGraph<{}, { id: string }>({ coordinatePrecision: 0 });
+graph.addEdges([
+  {
+    endpoints: [
+      [0, 0],
+      [500, 0],
+    ],
+    attributes: { id: 'run-a' },
+  },
+  {
+    endpoints: [
+      [500, 0],
+      [1000, 0],
+    ],
+    attributes: { id: 'run-b' },
+  },
+  {
+    endpoints: [
+      [0, 0],
+      [-300, -400],
+    ],
+    attributes: { id: 'slanted' },
+  },
+  {
+    endpoints: [
+      [500, 0],
+      [500, -400],
+    ],
+    attributes: { id: 'branch' },
+  },
+  {
+    endpoints: [
+      [1000, 0],
+      [1000, -400],
+    ],
+    attributes: { id: 'square' },
+  },
+]);
+const run = [
+  [
+    [0, 0],
+    [500, 0],
+  ],
+  [
+    [500, 0],
+    [1000, 0],
+  ],
+] as const;
+
+// Plan once from the current coordinates; planning changes nothing.
+const plan = graph.planShift([run]);
+plan.chains[0]?.normal; // [0, 1]: left of the first edge's direction
+plan.nodes.map(({ mode }) => mode); // ['slide', 'slide', 'slide']
+
+// Each drag frame scales the same plan on a fresh copy of the start state.
+const draft = graph.copy();
+draft.moveNodes(plan.movesAt(plan.offsetsFor([40, 120]))); // only the part across the run counts
+
+// Or plan and apply in one call. The slanted line slides, keeping its direction.
+const report = graph.shiftEdges([run], 120);
+graph.getEdgeBetween([-300, -400], [90, 120])?.attributes.id; // 'slanted'
+```
+
+`planShift(chains, options)` works out, without changing anything, how each node
+of one or more straight chains moves when the chains move square to themselves.
+A chain is a list of edges, in any order, that forms one simple path; it is
+treated as the straight line through its end nodes, and its unit `normal` points
+left of the direction its first given edge runs. Each chain node slides along the
+line joined to it from outside every chain, so that line keeps its direction and
+only changes length (`mode: 'slide'`, with the edges in `along`). It moves
+straight across instead (`'across'`) when it has no outside edges, when they do
+not lie on one line within `parallelTolerance` (|sin|, default 0.02), when their
+line runs within `minAcross` of the chain (|cos| against the normal, default
+0.25), or when `slideAlong(edge)` returns false for one of them. A node shared by
+two non-parallel chains goes to where both moved lines cross (`'corner'`); one
+shared by parallel chains moves once, with the first chain listed.
+`plan.movesAt(offsets)` scales the plan by one offset, or one per chain, into
+`[from, to]` pairs for `moveNodes`, which quantizes them. `plan.offsetsFor(vector)`
+takes the part of a drag vector across each chain. The plan stays tied to the
+coordinates it was made from: for a drag, plan once and apply each frame to a
+fresh `copy()` of the start state. `shiftEdges(chainsOrPlan, offsets, options)`
+plans (unless given a plan) and moves in one transaction under the usual
+conflict policy. See [shift-edges.ts](examples/shift-edges.ts).
+
+**Copy a run beside itself (2.2)**
+
+<!-- example: copy-edges.ts -->
+
+```ts
+import { SpatialGraph } from '@flatten-js/spatial-graph';
+
+// Copy a straight run beside itself, joined to the lines its ends met; the original stays.
+let next = 0;
+const loop = () => {
+  const graph = new SpatialGraph<{}, { id: string }>({ coordinatePrecision: 0 });
+  graph.addEdges([
+    {
+      endpoints: [
+        [0, 0],
+        [0, 600],
+      ],
+      attributes: { id: 'left' },
+    },
+    {
+      endpoints: [
+        [0, 600],
+        [1000, 900],
+      ],
+      attributes: { id: 'top' },
+    },
+    {
+      endpoints: [
+        [1000, 900],
+        [1000, 0],
+      ],
+      attributes: { id: 'right' },
+    },
+    {
+      endpoints: [
+        [1000, 0],
+        [0, 0],
+      ],
+      attributes: { id: 'bottom' },
+    },
+  ]);
+  return graph;
+};
+const left = [
+  [
+    [0, 0],
+    [0, 600],
+  ],
+] as const;
+
+// Outward: the copy's ends slide past the ends of the lines they met, which carry straight on.
+const outside = loop();
+const out = outside.copyEdges([left], 300, {
+  tolerance: 1,
+  copyAttributes: (edge) => ({ ...edge.attributes, id: `copy-${next++}` }),
+});
+out.edges.map((edge) => edge.endpoints); // [[[-300, 0], [-300, 510]]]
+out.extensions.map((edge) => edge.attributes.id); // ['bottom', 'top']
+
+// Inward: the copy's ends land on those lines and split them.
+const inside = loop();
+const within = inside.copyEdges([left], -300, { tolerance: 1 });
+within.splits.map(({ removed }) => removed.attributes.id); // ['bottom', 'top']
+```
+
+`copyEdges(chainsOrPlan, offsets, { tolerance })` adds a copy of the chains where
+`shiftEdges` would move them and leaves the originals: one transaction, one
+revision. The copy is noded into the network as `addPolyline` nodes a stroke, so
+a copy end that lands on an outside line splits it there. Where a chain end
+slides outward past the end of its outside line, that line is carried straight
+on to the copy end by a new edge, reported in `extensions`. Copy edges keep the
+direction of the edges they copy, and extensions continue their line's
+direction. `copyAttributes(edge, endpoints)` gives each new copy edge its
+metadata, once per edge added, so a run split by a crossing gets a call per piece;
+use it for fresh IDs. `extendAttributes(edge, endpoints)` does the same for
+extensions and defaults to the outside line's metadata. Edges the copy splits
+keep their attributes on both pieces, as in `addPolyline`. See
+[copy-edges.ts](examples/copy-edges.ts).
+
+**Keep edge direction through joins and merges (2.2)**
+
+<!-- example: edge-direction.ts -->
+
+```ts
+import { SpatialGraph } from '@flatten-js/spatial-graph';
+
+// Fields such as 'left'/'right' depend on an edge's source-to-target direction.
+type Side = 'left' | 'right';
+const graph = new SpatialGraph<{}, { side: Side }>();
+graph.addEdge(
+  [
+    [100, 0],
+    [0, 0],
+  ],
+  { side: 'left' },
+);
+graph.addEdge(
+  [
+    [100, 0],
+    [200, 0],
+  ],
+  { side: 'right' },
+);
+
+// A joined edge keeps the direction of the edge whose metadata wins (the first one).
+const joined = graph.joinNode([100, 0]);
+joined.edge?.endpoints; // [[200, 0], [0, 0]]: still running right to left
+joined.edge?.attributes.side; // 'left'
+
+// joinAttributes also receives the joined edge as stored, to read each side against it.
+graph.addEdges([
+  {
+    endpoints: [
+      [300, 0],
+      [400, 0],
+    ],
+    attributes: { side: 'left' },
+  },
+  {
+    endpoints: [
+      [500, 0],
+      [400, 0],
+    ],
+    attributes: { side: 'right' }, // the same side, seen running the other way
+  },
+]);
+const flip = (side: Side): Side => (side === 'left' ? 'right' : 'left');
+const sides: Side[] = [];
+const straight = graph.joinNode([400, 0], {
+  joinAttributes: (first, second, endpoints) => {
+    const along = (edge: typeof first) =>
+      edge.source.key === graph.getNodeKey(endpoints[0]) ||
+      edge.target.key === graph.getNodeKey(endpoints[1]);
+    for (const edge of [first, second]) {
+      sides.push(along(edge) ? edge.attributes.side : flip(edge.attributes.side));
+    }
+    return { side: sides[0]! };
+  },
+});
+
+// Edge merges report whether the incoming edge ran against the survivor.
+const merges: boolean[] = [];
+graph.addEdge(
+  [
+    [0, 0],
+    [200, 50],
+  ],
+  { side: 'left' },
+);
+graph.mergeNodeInto([200, 50], [200, 0], {
+  mergeEdgeAttributes: (winner, _incoming, merge) => {
+    merges.push(merge.reversed);
+    return { ...winner };
+  },
+});
+```
+
+Edges are undirected, but each keeps the source-to-target order it was stored
+with, and metadata may depend on it. `joinNode` and `collapseDegree2Node` now
+keep the direction of the edge whose metadata wins, and pass the joined edge's
+stored endpoints to `joinAttributes` as a third argument. An existing neighbor
+edge keeps its own direction. Every `mergeEdgeAttributes` callback (moves,
+snapping, splits, planarize, union and nearby-node merges) receives a third
+argument `{ endpoints, reversed }`: the survivor keeps the winner's direction,
+and `reversed` says whether the incoming edge ran the other way. Halves of an edge
+split by a snapping `moveNode` now keep the original direction too. Two-argument
+callbacks keep working. See [edge-direction.ts](examples/edge-direction.ts).
 
 **Planarize crossings**
 
@@ -755,9 +1018,9 @@ a component differs from the previous BFS traversal; do not use it as a route.
 | Membership and geometry | `getNode`, `getNodeByKey`, `getNodeKey`, `getEdge`, `getEdgeBetween`, `hasNode`, `hasEdge`, `getNodeType`, `getNodeDegree`, `getEdgeMidpoint`, `getEdgeLength` |
 | Collections | `getNodes`, `getEdges`, `getNodePoints`, `getEdgeSegments`, `getNeighbors`, `getIncidentEdges`, `getNodesByType`, `getJunctions`, `getStubs`, `getConnectedComponents` |
 | Metadata | `getNodeAttributes`, `getEdgeAttributes`, `mergeNodeAttributes`, `mergeEdgeAttributes`, node/edge label getters/setters, graph attribute methods |
-| Edits | `addNode`, `addEdge`, `addEdges`, `addPolyline`, `removeNode(s)`, `removeEdge(s)`, `removeStubNode`, `clear`, `moveNode(s)`, `mergeNodeInto`, `splitEdge`, `joinNode`, `collapseDegree2Node`, `union` |
+| Edits | `addNode`, `addEdge`, `addEdges`, `addPolyline`, `removeNode(s)`, `removeEdge(s)`, `removeStubNode`, `clear`, `moveNode(s)`, `mergeNodeInto`, `splitEdge`, `joinNode`, `collapseDegree2Node`, `union`, `shiftEdges`, `copyEdges` |
 | Traversal | `bfs`, `bfsFromNode`, `dfs`, `dfsFromNode`, `walkEdges` |
-| Algorithms | `findNearestNode`, `findNearestEdge`, `snapPoint`, `getShortestPath`, `route`, `getPathLength`, `getLongestEdge`, `findPaths`, `findTerminalPaths`, `planarize`, `mergeNearbyNodes`, orthogonality/left-turn queries (`getNeighborsByLeftTurn`, `getEdgesByLeftTurn`) |
+| Algorithms | `planShift`, `findNearestNode`, `findNearestEdge`, `snapPoint`, `getShortestPath`, `route`, `getPathLength`, `getLongestEdge`, `findPaths`, `findTerminalPaths`, `planarize`, `mergeNearbyNodes`, orthogonality/left-turn queries (`getNeighborsByLeftTurn`, `getEdgesByLeftTurn`) |
 | Copies and adapters | `copy`, `emptyCopy`, `nullCopy`, `getSubgraph`, `export`, `import`, `fromJSON`, `fromLegacyJSON`, Graphology/Flatten/GeoJSON methods, `fromPoints` |
 
 Missing node/edge geometry and metadata queries return `null`; neighbor queries

@@ -111,13 +111,27 @@ export interface BatchInsertResult<
   existing: number;
   collapsed: number;
 }
+/**
+ * Orientation of the edge that survives an edge merge. The survivor keeps the winner's
+ * source-to-target direction, so direction-dependent fields of the winner stay valid.
+ */
+export interface EdgeMerge {
+  /** The surviving edge's endpoints, source then target, as stored after the operation. */
+  readonly endpoints: Segment2D;
+  /** True when the incoming edge ran from `endpoints[1]` to `endpoints[0]`. */
+  readonly reversed: boolean;
+}
 export interface ConflictOptions<
   N extends object = NodeAttributes,
   E extends object = EdgeAttributes,
 > {
   /** The first dictionary is the deterministic winner under the default policy. */
   mergeNodeAttributes?: (winner: Readonly<N>, incoming: Readonly<N>) => N;
-  mergeEdgeAttributes?: (winner: Readonly<E>, incoming: Readonly<E>) => E;
+  /**
+   * Reconcile two edges that end up between the same nodes. `merge` (2.2) gives the survivor's
+   * orientation, which is the winner's, and whether the incoming edge ran the other way.
+   */
+  mergeEdgeAttributes?: (winner: Readonly<E>, incoming: Readonly<E>, merge: EdgeMerge) => E;
 }
 export interface MutationReport {
   changed: boolean;
@@ -201,7 +215,11 @@ export interface SplitResult<N extends object = NodeAttributes, E extends object
   edges: SpatialEdge<N, E>[];
 }
 export interface JoinOptions<N extends object = NodeAttributes, E extends object = EdgeAttributes> {
-  joinAttributes?: (first: SpatialEdge<N, E>, second: SpatialEdge<N, E>) => E;
+  /**
+   * Metadata for the joined edge. `first` is the edge whose metadata wins by default; the joined
+   * edge keeps its direction. `endpoints` (2.2) is the joined edge, source then target, as stored.
+   */
+  joinAttributes?: (first: SpatialEdge<N, E>, second: SpatialEdge<N, E>, endpoints: Segment2D) => E;
 }
 export interface JoinResult<N extends object = NodeAttributes, E extends object = EdgeAttributes> {
   changed: boolean;
@@ -340,5 +358,126 @@ export interface PolylineInsertResult<
   /** Distinct nodes where the stroke meets the pre-existing network. */
   readonly joins: number;
   /** Runs skipped because both ends snapped to the same node. */
+  readonly collapsed: number;
+}
+/** One chain of a shift plan; a list of edges given in any order that form one simple path. */
+export type ShiftChainInput<
+  N extends object = NodeAttributes,
+  E extends object = EdgeAttributes,
+> = readonly EdgeInput<N, E>[];
+/** Options that decide how each node of a shifted chain moves. */
+export interface ShiftOptions<
+  N extends object = NodeAttributes,
+  E extends object = EdgeAttributes,
+> {
+  /**
+   * Smallest |cos| of the angle between a node's outside line and its chain's normal for the
+   * node to slide along that line; a line running closer to the chain makes it move straight
+   * across instead. In [0, 1]; default 0.25.
+   */
+  minAcross?: number;
+  /**
+   * Largest |sin| of the angle between two directions that still count as one straight line: a
+   * node's outside edges, or the normals of two chains that share a node. In [0, 1]; default 0.02.
+   */
+  parallelTolerance?: number;
+  /**
+   * Whether a node may slide along this outside edge. When it returns false for any outside
+   * edge of a node, that node moves straight across. Runs synchronously under the callback guard.
+   */
+  slideAlong?: (edge: SpatialEdge<N, E>) => boolean;
+}
+/** How a planned node moves: along its outside line, straight across, or to where two moved chains cross. */
+export type ShiftMode = 'slide' | 'across' | 'corner';
+/** A chain of a shift plan, ordered so that its first given edge runs source to target. */
+export interface ShiftChain<N extends object = NodeAttributes, E extends object = EdgeAttributes> {
+  /** The chain's edges in path order. */
+  readonly edges: readonly SpatialEdge<N, E>[];
+  /** The chain's nodes in path order, one more than its edges. */
+  readonly nodes: readonly SpatialNode<N>[];
+  /**
+   * Unit normal, to the left of the line from the first node to the last; a positive offset moves
+   * the chain this way. The chain is treated as the straight line through its end nodes.
+   */
+  readonly normal: Vector2D;
+}
+/** How one node of a shift plan moves. */
+export interface ShiftPlanNode<
+  N extends object = NodeAttributes,
+  E extends object = EdgeAttributes,
+> {
+  /** The node as it was when planned. */
+  readonly node: SpatialNode<N>;
+  /** Indices into the plan's chains of every chain holding this node, in input order. */
+  readonly chains: readonly number[];
+  readonly mode: ShiftMode;
+  /**
+   * Displacement per unit offset of the node's first chain; its component along that chain's
+   * normal is 1. null for a corner, which depends on two offsets.
+   */
+  readonly direction: Vector2D | null;
+  /** For 'corner', the two chains whose moved lines cross at the node's new position. */
+  readonly corner: readonly [number, number] | null;
+  /** For 'slide', the outside edges the node slides along, all on one straight line; else []. */
+  readonly along: readonly SpatialEdge<N, E>[];
+}
+/**
+ * A nonmutating plan to move straight chains square to themselves, worked out once from the
+ * coordinates at planning time. Apply it to that graph state, or to a copy of it.
+ */
+export interface ShiftPlan<N extends object = NodeAttributes, E extends object = EdgeAttributes> {
+  /** The graph revision the plan was made at. */
+  readonly revision: number;
+  readonly chains: readonly ShiftChain<N, E>[];
+  /** Every node of every chain once, in chain order. */
+  readonly nodes: readonly ShiftPlanNode<N, E>[];
+  /** One offset per chain: the part of `vector` along that chain's normal. */
+  offsetsFor(vector: Vector2D): number[];
+  /**
+   * `[from, to]` moves for moveNodes: one offset for every chain, or one per chain. Targets are
+   * exact; moveNodes quantizes them. Nodes that do not move are left out.
+   * @throws For non-finite offsets or a wrong number of them.
+   */
+  movesAt(offsets: number | readonly number[]): Array<readonly [Point2D, Point2D]>;
+}
+/** shiftEdges options: how nodes move, and the move conflict policy. */
+export interface ShiftEdgesOptions<
+  N extends object = NodeAttributes,
+  E extends object = EdgeAttributes,
+> extends ShiftOptions<N, E>,
+    ConflictOptions<N, E> {}
+/** copyEdges options. */
+export interface CopyEdgesOptions<
+  N extends object = NodeAttributes,
+  E extends object = EdgeAttributes,
+> extends ShiftOptions<N, E> {
+  /** Snap and contact radius for the copy, as in addPolyline. */
+  tolerance: number;
+  /**
+   * Metadata of each new copy edge: `edge` is the chain edge it copies, as planned, and
+   * `endpoints` the new edge, source then target. Defaults to a copy of `edge.attributes`.
+   * Called once per edge added, so a copy run split by a crossing gets one call per piece.
+   */
+  copyAttributes?: (edge: SpatialEdge<N, E>, endpoints: Segment2D) => E;
+  /**
+   * Metadata of an edge that carries an outside line straight on to a copy end: `edge` is that
+   * outside line, as planned. Defaults to a copy of `edge.attributes`.
+   */
+  extendAttributes?: (edge: SpatialEdge<N, E>, endpoints: Segment2D) => E;
+}
+/** Result of copyEdges. */
+export interface CopyEdgesResult<
+  N extends object = NodeAttributes,
+  E extends object = EdgeAttributes,
+> {
+  /** Copy edges this call added, in chain order; runs along existing edges reuse them. */
+  readonly edges: SpatialEdge<N, E>[];
+  /** Edges added to carry outside lines straight on to the copy's chain ends. */
+  readonly extensions: SpatialEdge<N, E>[];
+  /** Pre-existing edges this call split, as in addPolyline. */
+  readonly splits: PolylineSplit<N, E>[];
+  /** Distinct nodes where the copy meets the pre-existing network. */
+  readonly joins: number;
+  /** Copy runs skipped because both ends landed on the same node. */
   readonly collapsed: number;
 }

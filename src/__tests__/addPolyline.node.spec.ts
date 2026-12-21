@@ -356,3 +356,24 @@ describe('addPolyline', () => {
     }
   });
 });
+
+describe('addPolyline vertices on edges', () => {
+  it('keeps a vertex that already lies on an edge instead of its rounded projection', () => {
+    const graph = graphOf([
+      [1000, 0],
+      [0, 0],
+    ]);
+    const result = graph.addPolyline(
+      [
+        [300, 0],
+        [300, 600],
+      ],
+      { tolerance: 1 },
+    );
+    expect(result.edges[0]!.endpoints).toEqual([
+      [300, 0],
+      [300, 600],
+    ]);
+    expect(graph.getNodeDegree([300, 0])).toBe(3);
+  });
+});
