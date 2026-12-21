@@ -4,7 +4,7 @@ Guidance for AI coding agents working in this repository. For agents *using* the
 package in another project, see [llms.txt](llms.txt).
 `CLAUDE.md` imports this file; keep contributor instructions here rather than
 maintaining a second copy. The current checkout implements the 2.x API (the breaking 2.0
-redesign plus the additive 2.1 features), with package version `2.1.0`. Check
+redesign plus the additive 2.1 and 2.2 features), with package version `2.2.0`. Check
 npm/release status when discussing publication.
 
 ## What this is
@@ -71,6 +71,16 @@ local repository. Do not enforce fixed timing thresholds in correctness tests.
 - Snapping (`findNearestEdge` options, `moveNode` with `snapTolerance`, `snapPoint`,
   `addPolyline` vertex snapping) commits each user edit as one revision and reports
   splits/merges; `snapPoint` never mutates. Snap policy stays caller-supplied.
+- Slide-move and offset copy (`planShift`, `shiftEdges`, `copyEdges`, in
+  `src/algorithms/shift.ts`) do their geometry with `@flatten-js/core` (`Vector`,
+  `Line`, `Point`): no hand-written dot or cross products or line intersections in
+  that code. A plan is worked out once from the coordinates at planning time and
+  only scaled by offsets; applying it goes through `moveNodes` or the private
+  polyline core, never a second geometry path. Copies reuse `addPolyline` noding
+  in one revision. The defaults `mode: ShiftMode.KEEP_ANGLE`, `minAcross` 0.25 and
+  `parallelTolerance` 0.02 are public behavior; change them only with docs and
+  tests. Use `ShiftMode.KEEP_ANGLE`/`KEEP_LENGTH` in code and recipes, not the
+  string values.
 - Constructor and static import metadata schemas are defaulted or supplied
   explicitly. Keep `NoInfer` on their option arguments so coordinate policies
   cannot be inferred as required node attributes. Check ESM and CJS declarations.

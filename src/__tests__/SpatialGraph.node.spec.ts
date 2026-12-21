@@ -24,6 +24,7 @@ describe('SpatialGraph composition and edits', () => {
   it('exports only the deliberate runtime surface and snapshots', async () => {
     expect(Object.keys(await import('../index.js')).sort()).toEqual([
       'PathAlgorithm',
+      'ShiftMode',
       'SpatialEdge',
       'SpatialGraph',
       'SpatialNode',
