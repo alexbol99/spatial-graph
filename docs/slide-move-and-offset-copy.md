@@ -1,9 +1,9 @@
-# Slide-move, offset copy and edge direction (2.2)
+# Slide-move and offset copy (2.2)
 
 Repository-only design note for the 2.2 additions. Consumer guidance lives in
 [README.md](../README.md) and [llms.txt](../llms.txt); runnable contracts in
-[shift-edges.ts](../examples/shift-edges.ts), [copy-edges.ts](../examples/copy-edges.ts)
-and [edge-direction.ts](../examples/edge-direction.ts).
+[shift-edges.ts](../examples/shift-edges.ts) and
+[copy-edges.ts](../examples/copy-edges.ts).
 
 ## Motivation
 
@@ -64,27 +64,20 @@ of a run split by a crossing can get distinct identities. Edges split by the cop
 keep their attributes on both pieces, as `addPolyline` already does; a split
 callback for those is a possible follow-up.
 
-Copy edges keep the direction of the edges they copy; extensions continue their
-line's direction.
-
 `addPolyline` vertex snapping now keeps a vertex that already lies on an edge
 within `positionTolerance` instead of replacing it by its float projection,
 which could otherwise produce keys such as `300.00000000000006,0` at exact
 precision.
 
-## Edge direction
+## Edge direction: deliberately not part of 2.2
 
-Edges are undirected for topology, but each keeps a stored source-to-target
-order. Before 2.2, `joinNode` built the joined edge in neighbor order, so it
-could run against the edge whose metadata won, and a snapping `moveNode`
-stored the second half of a split edge reversed. Now:
-
-- joined edges keep the direction of the winning (first) edge, or of an existing
-  neighbor edge, and `joinAttributes` receives the joined edge's endpoints;
-- every edge merge keeps the winner's direction, and `mergeEdgeAttributes`
-  receives `{ endpoints, reversed }`;
-- split halves keep the original direction everywhere.
-
-The callback additions are backward compatible. The orientation change of
-joined edges is observable for callers who relied on the old, undocumented
-neighbor order.
+The consumer also stores side-dependent metadata ("left"/"right" of source to
+target), and joins can store the joined edge in the other order. A fix that made
+edits keep and report a source-to-target direction was drafted (issue #40) and
+withdrawn: it would make direction an implicit contract of an undirected graph.
+The stored endpoint order stays an implementation detail, as in 2.1. Callers
+that need side-dependent data keep their own reference direction in edge
+metadata, which survives splits, joins and merges because pieces of a straight
+line share it. First-class oriented edges would be a separate feature with its
+own design (joins of disagreeing pieces, opposite-edge conflicts, reversal,
+one-way routing, serialization); see the directed-edges step in #5.

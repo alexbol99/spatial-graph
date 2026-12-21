@@ -10,7 +10,7 @@ import { Point, Segment } from '@flatten-js/core';
 import { canonicalPoint, pointKey, validatePrecision, parseKey } from './internal/coordinates.js';
 import { createStorage, edgeSnapshot, nodeSnapshot } from './internal/storage.js';
 import type { StoredEdge, StoredNode } from './internal/storage.js';
-import { edgeMerge, emptyPlan, mergeData, planMoves } from './internal/mutations.js';
+import { emptyPlan, mergeData, planMoves } from './internal/mutations.js';
 import type { MutationPlan, PlannedEdge } from './internal/mutations.js';
 import { SpatialIndex, bounds } from './internal/spatialIndex.js';
 import { toGraphology as detachedGraphology } from './adapters/graphology.js';
@@ -720,8 +720,8 @@ export class SpatialGraph<N extends object = NodeAttributes, E extends object = 
 
   /**
    * Insert strokes noded locally against the current network and each other, as one plan.
-   * Each run's pieces get metadata from its stroke and keep the run's direction, reversed when
-   * the stroke says so. Callers validate points and tolerance first.
+   * Each run's pieces get metadata from its stroke and are stored in run order, or end to start
+   * when the stroke says so. Callers validate points and tolerance first.
    */
   private polyline(
     strokes: readonly PolylineStroke<E>[],
@@ -1469,15 +1469,19 @@ export class SpatialGraph<N extends object = NodeAttributes, E extends object = 
       data: copyData(this.#graph.getNodeAttributes(nodeKey).data),
     });
 
-    // Halves and moved edges keep their source-to-target direction.
     const byPair = new Map<string, PlannedEdge<E>>();
-    validateSegment([segment[0], point]);
-    validateSegment([point, segment[1]]);
-    byPair.set(pairKey(a, target), { source: a, target, data: this.cloneEdge(edgeData) });
-    byPair.set(pairKey(target, b), { source: target, target: b, data: this.cloneEdge(edgeData) });
+    for (const [source, end] of [
+      [a, segment[0]],
+      [b, segment[1]],
+    ] as const) {
+      validateSegment([end, point]);
+      byPair.set(pairKey(source, target), {
+        source,
+        target,
+        data: this.cloneEdge(edgeData),
+      });
+    }
 
-    const pointAt = (key: string) =>
-      key === target ? point : pointOf(this.#graph.getNodeAttributes(key));
     const incident = this.#graph
       .edges(nodeKey)
       .sort((x, y) =>
@@ -1489,21 +1493,15 @@ export class SpatialGraph<N extends object = NodeAttributes, E extends object = 
       const pair = pairKey(other, target);
       const incoming = this.#graph.getEdgeAttributes(key).data;
       const winner = byPair.get(pair);
-      const [source, end] = this.#graph.source(key) === nodeKey ? [target, other] : [other, target];
 
       if (winner) {
         byPair.set(pair, {
           ...winner,
-          data: mergeData(
-            winner.data,
-            incoming,
-            options.mergeEdgeAttributes,
-            edgeMerge(winner, source, pointAt),
-          ),
+          data: mergeData(winner.data, incoming, options.mergeEdgeAttributes),
         });
         report.mergedEdges++;
       } else {
-        byPair.set(pair, { key, source, target: end, data: copyData(incoming) });
+        byPair.set(pair, { key, source: other, target, data: copyData(incoming) });
       }
     }
     plan.edges = [...byPair.values()];
@@ -1584,24 +1582,17 @@ export class SpatialGraph<N extends object = NodeAttributes, E extends object = 
             ? options.splitAttributes(edge, endpoints, index as 0 | 1)
             : this.#graph.getEdgeAttributes(key).data,
         );
-        const winner =
-          existing === undefined
-            ? undefined
-            : (([a, b]) => ({ source: a, target: b }))(this.#graph.extremities(existing));
         plan.edges.push({
           key: existing,
           source,
           target,
           data:
-            winner === undefined
+            existing === undefined
               ? data
               : mergeData(
-                  this.#graph.getEdgeAttributes(existing!).data,
+                  this.#graph.getEdgeAttributes(existing).data,
                   data,
                   options.mergeEdgeAttributes,
-                  edgeMerge(winner, source, (node) =>
-                    node === nodeKey ? canonical : pointOf(this.#graph.getNodeAttributes(node)),
-                  ),
                 ),
         });
       });
@@ -1651,36 +1642,22 @@ export class SpatialGraph<N extends object = NodeAttributes, E extends object = 
       SpatialEdge<N, E>,
       SpatialEdge<N, E>,
     ];
+    const data = this.cloneEdge(
+      options.joinAttributes
+        ? options.joinAttributes(first, second)
+        : mergeData(first.attributes as E, second.attributes as E),
+    );
     validateSegment([
       pointOf(this.#graph.getNodeAttributes(a)),
       pointOf(this.#graph.getNodeAttributes(b)),
     ]);
-    // The joined edge keeps the direction of the edge whose metadata wins, so fields that
-    // depend on source-to-target direction stay valid; an existing edge keeps its own.
     const existing = this.#graph.edge(a, b);
-    const firstFar = this.#graph.opposite(key, incident[0]!);
-    const secondFar = firstFar === a ? b : a;
-    const [source, target] =
-      existing !== undefined
-        ? this.#graph.extremities(existing)
-        : this.#graph.source(incident[0]!) === key
-          ? [secondFar, firstFar]
-          : [firstFar, secondFar];
-    const endpoints = Object.freeze([
-      freezePoint(pointOf(this.#graph.getNodeAttributes(source))),
-      freezePoint(pointOf(this.#graph.getNodeAttributes(target))),
-    ] as const);
-    const data = this.cloneEdge(
-      options.joinAttributes
-        ? options.joinAttributes(first, second, endpoints)
-        : mergeData(first.attributes as E, second.attributes as E),
-    );
     const plan = emptyPlan<N, E>();
     plan.removeNodes = [key];
     plan.edges.push({
       key: existing,
-      source,
-      target,
+      source: a,
+      target: b,
       data:
         existing === undefined
           ? data
@@ -1952,9 +1929,7 @@ export class SpatialGraph<N extends object = NodeAttributes, E extends object = 
    * and the copy is noded into the network as addPolyline nodes a stroke within `tolerance`, so a
    * copy end that lands on an outside line splits it there. Where a copy's chain end slides
    * outward past the end of its outside line, that line is carried straight on to the copy end by a
-   * new edge. Copy edges keep the direction of the edges they copy; extensions continue their
-   * line's direction. `copyAttributes` and `extendAttributes` give their metadata, once per edge
-   * added. A plan's own options stand; the shift options are used only to plan from chains.
+   * new edge. `copyAttributes` and `extendAttributes` give their metadata, once per edge added. A plan's own options stand; the shift options are used only to plan from chains.
    * @throws Before mutation for invalid chains, plans, offsets, tolerance, callbacks or callback
    * results, for plan nodes missing from this graph, and when a contact rounds off its edge.
    */
@@ -2749,20 +2724,10 @@ export class SpatialGraph<N extends object = NodeAttributes, E extends object = 
           const pair = pairKey(source, target);
           const winner = pieces.get(pair);
           const data = this.cloneEdge(this.#graph.getEdgeAttributes(key).data);
-          const pointAt = (node: string) =>
-            pointOf(plan.nodes.get(node) ?? this.#graph.getNodeAttributes(node));
           pieces.set(
             pair,
             winner
-              ? {
-                  ...winner,
-                  data: mergeData(
-                    winner.data,
-                    data,
-                    options.mergeEdgeAttributes,
-                    edgeMerge(winner, source, pointAt),
-                  ),
-                }
+              ? { ...winner, data: mergeData(winner.data, data, options.mergeEdgeAttributes) }
               : { key: points.length === 2 ? key : undefined, source, target, data },
           );
         }
@@ -3105,30 +3070,15 @@ export class SpatialGraph<N extends object = NodeAttributes, E extends object = 
         this.#graph.hasNode(source) && this.#graph.hasNode(target)
           ? this.#graph.edge(source, target)
           : undefined;
-      // An existing edge keeps its stored direction.
       const winner =
         edges.get(pair) ??
         (existing === undefined
           ? undefined
-          : (([a, b]) => ({
-              key: existing,
-              source: a,
-              target: b,
-              data: this.#graph.getEdgeAttributes(existing).data,
-            }))(this.#graph.extremities(existing)));
-      const pointAt = (node: string) => pointOf(plan.nodes.get(node)!);
+          : { key: existing, source, target, data: this.#graph.getEdgeAttributes(existing).data });
       edges.set(
         pair,
         winner
-          ? {
-              ...winner,
-              data: mergeData(
-                winner.data,
-                incoming,
-                options.mergeEdgeAttributes,
-                edgeMerge(winner, source, pointAt),
-              ),
-            }
+          ? { ...winner, data: mergeData(winner.data, incoming, options.mergeEdgeAttributes) }
           : { source, target, data: incoming },
       );
       if (winner) {

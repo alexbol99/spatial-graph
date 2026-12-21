@@ -111,27 +111,13 @@ export interface BatchInsertResult<
   existing: number;
   collapsed: number;
 }
-/**
- * Orientation of the edge that survives an edge merge. The survivor keeps the winner's
- * source-to-target direction, so direction-dependent fields of the winner stay valid.
- */
-export interface EdgeMerge {
-  /** The surviving edge's endpoints, source then target, as stored after the operation. */
-  readonly endpoints: Segment2D;
-  /** True when the incoming edge ran from `endpoints[1]` to `endpoints[0]`. */
-  readonly reversed: boolean;
-}
 export interface ConflictOptions<
   N extends object = NodeAttributes,
   E extends object = EdgeAttributes,
 > {
   /** The first dictionary is the deterministic winner under the default policy. */
   mergeNodeAttributes?: (winner: Readonly<N>, incoming: Readonly<N>) => N;
-  /**
-   * Reconcile two edges that end up between the same nodes. `merge` (2.2) gives the survivor's
-   * orientation, which is the winner's, and whether the incoming edge ran the other way.
-   */
-  mergeEdgeAttributes?: (winner: Readonly<E>, incoming: Readonly<E>, merge: EdgeMerge) => E;
+  mergeEdgeAttributes?: (winner: Readonly<E>, incoming: Readonly<E>) => E;
 }
 export interface MutationReport {
   changed: boolean;
@@ -215,11 +201,7 @@ export interface SplitResult<N extends object = NodeAttributes, E extends object
   edges: SpatialEdge<N, E>[];
 }
 export interface JoinOptions<N extends object = NodeAttributes, E extends object = EdgeAttributes> {
-  /**
-   * Metadata for the joined edge. `first` is the edge whose metadata wins by default; the joined
-   * edge keeps its direction. `endpoints` (2.2) is the joined edge, source then target, as stored.
-   */
-  joinAttributes?: (first: SpatialEdge<N, E>, second: SpatialEdge<N, E>, endpoints: Segment2D) => E;
+  joinAttributes?: (first: SpatialEdge<N, E>, second: SpatialEdge<N, E>) => E;
 }
 export interface JoinResult<N extends object = NodeAttributes, E extends object = EdgeAttributes> {
   changed: boolean;

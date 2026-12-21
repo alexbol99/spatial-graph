@@ -640,7 +640,7 @@ describe('copyEdges', () => {
       ],
     ]);
     expect(result.edges[0]!.attributes.id).toBe('left');
-    // Extensions continue their lines' directions and metadata.
+    // Extensions take their lines' metadata.
     expect(result.extensions.map((edge) => [edge.endpoints, edge.attributes.id])).toEqual([
       [
         [
@@ -759,7 +759,7 @@ describe('copyEdges', () => {
     expect(result.splits[0]!.removed.attributes.id).toBe('cross');
   });
 
-  it('keeps each copied edge in the direction of the edge it copies', () => {
+  it('stores each copied edge in the endpoint order of the edge it copies', () => {
     const graph = graphOf([
       [[0, 0], [50, 0], { side: 'left' }],
       [[100, 0], [50, 0], { side: 'right' }],

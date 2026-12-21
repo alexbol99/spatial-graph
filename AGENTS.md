@@ -81,11 +81,6 @@ local repository. Do not enforce fixed timing thresholds in correctness tests.
   `parallelTolerance` 0.02 are public behavior; change them only with docs and
   tests. Use `ShiftMode.KEEP_ANGLE`/`KEEP_LENGTH` in code and recipes, not the
   string values.
-- Edge direction is part of an edge's data. Any operation that replaces, joins or
-  merges edges must keep a source-to-target direction it can explain: survivors
-  keep the winner's direction, split pieces and copies keep the original's, and
-  `joinAttributes`/`mergeEdgeAttributes` receive the resulting orientation. Add
-  a direction test when touching such code.
 - Constructor and static import metadata schemas are defaulted or supplied
   explicitly. Keep `NoInfer` on their option arguments so coordinate policies
   cannot be inferred as required node attributes. Check ESM and CJS declarations.

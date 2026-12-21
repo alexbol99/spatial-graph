@@ -22,7 +22,6 @@ export type {
   EdgeInsertResult,
   BatchInsertResult,
   ConflictOptions,
-  EdgeMerge,
   MutationReport,
   MoveNodeOptions,
   MoveNodeResult,

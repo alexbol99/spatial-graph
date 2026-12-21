@@ -1,7 +1,7 @@
 import type { AbstractGraph } from 'graphology-types';
-import type { ConflictOptions, EdgeMerge, MutationReport, Point2D } from '../types.js';
+import type { ConflictOptions, MutationReport, Point2D } from '../types.js';
 import type { StoredEdge, StoredNode } from './storage.js';
-import { copyData, freezePoint, pairKey, pointOf, validateSegment } from '../utils/geometry.js';
+import { copyData, pairKey, pointOf, validateSegment } from '../utils/geometry.js';
 import { pointKey } from './coordinates.js';
 
 export interface PlannedEdge<E extends object> {
@@ -21,31 +21,14 @@ export function emptyPlan<N extends object, E extends object>(): MutationPlan<N,
   return { removeNodes: [], removeEdges: [], nodes: new Map(), edges: [] };
 }
 
-/** Default: winner fields win. Edge merges pass the survivor's orientation to the callback. */
 export function mergeData<T extends object>(
   winner: T,
   incoming: T,
-  callback?: (winner: Readonly<T>, incoming: Readonly<T>, merge: EdgeMerge) => T,
-  merge?: EdgeMerge,
+  callback?: (winner: Readonly<T>, incoming: Readonly<T>) => T,
 ): T {
   return callback
-    ? copyData(callback(Object.freeze(copyData(winner)), Object.freeze(copyData(incoming)), merge!))
+    ? copyData(callback(Object.freeze(copyData(winner)), Object.freeze(copyData(incoming))))
     : { ...incoming, ...winner };
-}
-
-/** Orientation of an edge merge: the survivor runs winner source to target. */
-export function edgeMerge(
-  winner: { source: string; target: string },
-  incomingSource: string,
-  pointAt: (key: string) => Point2D,
-): EdgeMerge {
-  return Object.freeze({
-    endpoints: Object.freeze([
-      freezePoint(pointAt(winner.source)),
-      freezePoint(pointAt(winner.target)),
-    ] as const),
-    reversed: incomingSource !== winner.source,
-  });
 }
 
 export function planMoves<N extends object, E extends object>(
@@ -127,16 +110,9 @@ export function planMoves<N extends object, E extends object>(
       };
     }
     if (winner) {
-      const pointAt = (node: string) =>
-        pointOf(plan.nodes.get(node) ?? graph.getNodeAttributes(node));
       byPair.set(pair, {
         ...winner,
-        data: mergeData(
-          winner.data,
-          incoming,
-          options.mergeEdgeAttributes,
-          edgeMerge(winner, source, pointAt),
-        ),
+        data: mergeData(winner.data, incoming, options.mergeEdgeAttributes),
       });
       report.mergedEdges++;
     } else {

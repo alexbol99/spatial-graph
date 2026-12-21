@@ -161,9 +161,7 @@ stationary destination metadata wins; otherwise the smallest canonical source
 key wins conflicting fields. Edge conflicts use canonical original endpoint
 pairs. Nonconflicting metadata is combined. `moveNodes`, `mergeNodeInto`, and
 `union` accept custom conflict callbacks and report merged/collapsed elements.
-Callbacks receive copied top-level dictionaries during planning. A merged edge
-keeps the winner's direction; `mergeEdgeAttributes` also receives
-`{ endpoints, reversed }` (2.2).
+Callbacks receive copied top-level dictionaries during planning.
 
 `splitEdge` validates both the proposed point and its canonical insertion
 position against the segment before deleting anything. Endpoint and missing
@@ -175,8 +173,7 @@ Existing replacement edges win conflicts by default.
 neighbors. It reports why a join is skipped. `collapseDegree2Node` explicitly
 allows changing a bend or collapsing a triangle. `joinAttributes` customizes
 metadata reconciliation; the default preserves the smallest original endpoint
-pair's conflicting fields, and the joined edge keeps that edge's direction
-(2.2). These operations report the resulting edge.
+pair's conflicting fields. These operations report the resulting edge.
 
 ## Recipes
 
@@ -629,104 +626,14 @@ within.splits.map(({ removed }) => removed.attributes.id); // ['bottom', 'top']
 revision. The copy is noded into the network as `addPolyline` nodes a stroke, so
 a copy end that lands on an outside line splits it there. Where a chain end
 slides outward past the end of its outside line, that line is carried straight
-on to the copy end by a new edge, reported in `extensions`. Copy edges keep the
-direction of the edges they copy, and extensions continue their line's
-direction. `copyAttributes(edge, endpoints)` gives each new copy edge its
+on to the copy end by a new edge, reported in `extensions`.
+`copyAttributes(edge, endpoints)` gives each new copy edge its
 metadata, once per edge added, so a run split by a crossing gets a call per piece;
 use it for fresh IDs. `extendAttributes(edge, endpoints)` does the same for
 extensions and defaults to the outside line's metadata. With `ShiftMode.KEEP_LENGTH`
 the copy moves straight across and no lines are extended. Edges the copy splits
 keep their attributes on both pieces, as in `addPolyline`. See
 [copy-edges.ts](examples/copy-edges.ts).
-
-**Keep edge direction through joins and merges (2.2)**
-
-<!-- example: edge-direction.ts -->
-
-```ts
-import { SpatialGraph } from '@flatten-js/spatial-graph';
-
-// Fields such as 'left'/'right' depend on an edge's source-to-target direction.
-type Side = 'left' | 'right';
-const graph = new SpatialGraph<{}, { side: Side }>();
-graph.addEdge(
-  [
-    [100, 0],
-    [0, 0],
-  ],
-  { side: 'left' },
-);
-graph.addEdge(
-  [
-    [100, 0],
-    [200, 0],
-  ],
-  { side: 'right' },
-);
-
-// A joined edge keeps the direction of the edge whose metadata wins (the first one).
-const joined = graph.joinNode([100, 0]);
-joined.edge?.endpoints; // [[200, 0], [0, 0]]: still running right to left
-joined.edge?.attributes.side; // 'left'
-
-// joinAttributes also receives the joined edge as stored, to read each side against it.
-graph.addEdges([
-  {
-    endpoints: [
-      [300, 0],
-      [400, 0],
-    ],
-    attributes: { side: 'left' },
-  },
-  {
-    endpoints: [
-      [500, 0],
-      [400, 0],
-    ],
-    attributes: { side: 'right' }, // the same side, seen running the other way
-  },
-]);
-const flip = (side: Side): Side => (side === 'left' ? 'right' : 'left');
-const sides: Side[] = [];
-const straight = graph.joinNode([400, 0], {
-  joinAttributes: (first, second, endpoints) => {
-    const along = (edge: typeof first) =>
-      edge.source.key === graph.getNodeKey(endpoints[0]) ||
-      edge.target.key === graph.getNodeKey(endpoints[1]);
-    for (const edge of [first, second]) {
-      sides.push(along(edge) ? edge.attributes.side : flip(edge.attributes.side));
-    }
-    return { side: sides[0]! };
-  },
-});
-
-// Edge merges report whether the incoming edge ran against the survivor.
-const merges: boolean[] = [];
-graph.addEdge(
-  [
-    [0, 0],
-    [200, 50],
-  ],
-  { side: 'left' },
-);
-graph.mergeNodeInto([200, 50], [200, 0], {
-  mergeEdgeAttributes: (winner, _incoming, merge) => {
-    merges.push(merge.reversed);
-    return { ...winner };
-  },
-});
-```
-
-Edges are undirected, but each keeps the source-to-target order it was stored
-with, and metadata may depend on it. `joinNode` and `collapseDegree2Node` now
-keep the direction of the edge whose metadata wins, and pass the joined edge's
-stored endpoints to `joinAttributes` as a third argument. An existing neighbor
-edge keeps its own direction. Every `mergeEdgeAttributes` callback (moves,
-snapping, splits, planarize, union and nearby-node merges) receives a third
-argument `{ endpoints, reversed }`: the survivor keeps the winner's direction,
-and `reversed` says whether the incoming edge ran the other way. Halves of an edge
-split by a snapping `moveNode` now keep the original direction too. Two-argument
-callbacks keep working. See [edge-direction.ts](examples/edge-direction.ts).
 
 **Planarize crossings**
 
