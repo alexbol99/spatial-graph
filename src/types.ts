@@ -365,14 +365,30 @@ export type ShiftChainInput<
   N extends object = NodeAttributes,
   E extends object = EdgeAttributes,
 > = readonly EdgeInput<N, E>[];
+/**
+ * How shifted chains treat the lines joined to them. KEEP_ANGLE (default): nodes slide along
+ * those lines, which keep their direction and change length. KEEP_LENGTH: nodes move straight
+ * across, so the chains keep their length and the joined lines turn.
+ */
+export const ShiftMode = {
+  KEEP_ANGLE: 'keep-angle',
+  KEEP_LENGTH: 'keep-length',
+} as const;
+export type ShiftMode = (typeof ShiftMode)[keyof typeof ShiftMode];
 /** Options that decide how each node of a shifted chain moves. */
 export interface ShiftOptions<
   N extends object = NodeAttributes,
   E extends object = EdgeAttributes,
 > {
   /**
-   * Smallest |cos| of the angle between a node's outside line and its chain's normal for the
-   * node to slide along that line; a line running closer to the chain makes it move straight
+   * ShiftMode.KEEP_ANGLE (default) slides nodes along their outside lines; ShiftMode.KEEP_LENGTH
+   * moves every node straight across. Corners shared by two chains go where both moved lines
+   * cross in either mode.
+   */
+  mode?: ShiftMode;
+  /**
+   * KEEP_ANGLE only. Smallest |cos| of the angle between a node's outside line and its chain's
+   * normal for the node to slide along that line; a line running closer to the chain makes it move straight
    * across instead. In [0, 1]; default 0.25.
    */
   minAcross?: number;
@@ -382,13 +398,14 @@ export interface ShiftOptions<
    */
   parallelTolerance?: number;
   /**
-   * Whether a node may slide along this outside edge. When it returns false for any outside
-   * edge of a node, that node moves straight across. Runs synchronously under the callback guard.
+   * KEEP_ANGLE only. Whether a node may slide along this outside edge (e.g. not along a curve
+   * the caller refits). When it returns false for any outside edge of a node, that node moves
+   * straight across. Runs synchronously under the callback guard.
    */
   slideAlong?: (edge: SpatialEdge<N, E>) => boolean;
 }
 /** How a planned node moves: along its outside line, straight across, or to where two moved chains cross. */
-export type ShiftMode = 'slide' | 'across' | 'corner';
+export type ShiftMotion = 'slide' | 'across' | 'corner';
 /** A chain of a shift plan, ordered so that its first given edge runs source to target. */
 export interface ShiftChain<N extends object = NodeAttributes, E extends object = EdgeAttributes> {
   /** The chain's edges in path order. */
@@ -410,7 +427,7 @@ export interface ShiftPlanNode<
   readonly node: SpatialNode<N>;
   /** Indices into the plan's chains of every chain holding this node, in input order. */
   readonly chains: readonly number[];
-  readonly mode: ShiftMode;
+  readonly motion: ShiftMotion;
   /**
    * Displacement per unit offset of the node's first chain; its component along that chain's
    * normal is 1. null for a corner, which depends on two offsets.
@@ -428,6 +445,8 @@ export interface ShiftPlanNode<
 export interface ShiftPlan<N extends object = NodeAttributes, E extends object = EdgeAttributes> {
   /** The graph revision the plan was made at. */
   readonly revision: number;
+  /** The mode the plan was made with. */
+  readonly mode: ShiftMode;
   readonly chains: readonly ShiftChain<N, E>[];
   /** Every node of every chain once, in chain order. */
   readonly nodes: readonly ShiftPlanNode<N, E>[];

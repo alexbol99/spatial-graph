@@ -25,7 +25,14 @@ the offset; frames are applied to a fresh copy of the start state. Applying goes
 through `moveNodes`, so merges, collapses and the conflict policy are the ones
 already documented and tested.
 
-Rules, in the order they are checked for each node:
+`mode` chooses between keeping angles and keeping length. `ShiftMode.KEEP_ANGLE`
+(the default) applies the rules below. `ShiftMode.KEEP_LENGTH` is the plain
+straight move: every node moves along its chain normal, so chains keep their
+length and the joined lines turn; corners still go to the crossing of the moved
+chain lines, which is what a straight move gives. `ShiftMode` is an `as const`
+object plus a string union type of its values, exported from the package root.
+
+Rules under KEEP_ANGLE, in the order they are checked for each node:
 
 1. In two chains whose normals are not parallel (|sin| above `parallelTolerance`):
    `corner`, the crossing of the two moved chain lines (Flatten `Line.intersect`).

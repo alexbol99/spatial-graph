@@ -1,7 +1,7 @@
 export { SpatialGraph } from './SpatialGraph.js';
 export { SpatialNode } from './SpatialNode.js';
 export { SpatialEdge } from './SpatialEdge.js';
-export { PathAlgorithm } from './types.js';
+export { PathAlgorithm, ShiftMode } from './types.js';
 export type {
   Point2D,
   Vector2D,
@@ -47,7 +47,7 @@ export type {
   NearbyMergeResult,
   ShiftChainInput,
   ShiftOptions,
-  ShiftMode,
+  ShiftMotion,
   ShiftChain,
   ShiftPlanNode,
   ShiftPlan,

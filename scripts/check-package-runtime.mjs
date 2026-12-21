@@ -2,7 +2,8 @@ import assert from 'node:assert/strict';
 import { createRequire } from 'node:module';
 import * as esm from '@flatten-js/spatial-graph';
 const cjs = createRequire(import.meta.url)('@flatten-js/spatial-graph');
-for (const [format, { SpatialGraph, SpatialNode, SpatialEdge, PathAlgorithm }] of [['ESM', esm], ['CJS', cjs]]) {
+for (const [format, { SpatialGraph, SpatialNode, SpatialEdge, PathAlgorithm, ShiftMode }] of [['ESM', esm], ['CJS', cjs]]) {
+  assert.deepEqual(ShiftMode, { KEEP_ANGLE: 'keep-angle', KEEP_LENGTH: 'keep-length' });
   const graph = new SpatialGraph();
   const { edge } = graph.addEdge([[0, 0], [10, 0]], { width: 2 });
   assert.ok(edge instanceof SpatialEdge); assert.ok(edge.source instanceof SpatialNode);

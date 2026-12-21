@@ -44,7 +44,7 @@ import {
   onOneLine,
   slideDirection,
 } from './algorithms/shift.js';
-import { PathAlgorithm } from './types.js';
+import { PathAlgorithm, ShiftMode } from './types.js';
 import { nearestKey } from './algorithms/nearest.js';
 import { classifyNode } from './algorithms/classification.js';
 import { decodeGraphJSON, decodeLegacyJSON } from './adapters/serialization.js';
@@ -1716,9 +1716,11 @@ export class SpatialGraph<N extends object = NodeAttributes, E extends object = 
    * Plan moving straight chains of edges square to themselves, without changing the graph. Each
    * chain is a list of edges, in any order, that forms one simple path; it is treated as the
    * straight line through its end nodes, and its normal points left of the direction in which
-   * its first given edge runs source to target. Each chain node slides along the line joined to
-   * it from outside every chain (its outside edges), so that line keeps its direction and only
-   * changes length. It moves straight across instead when it has no outside edges, when they do
+   * its first given edge runs source to target. With `mode: ShiftMode.KEEP_LENGTH` every node
+   * moves straight across, so chains keep their length. With ShiftMode.KEEP_ANGLE (the default)
+   * each chain node slides along the line joined to it from outside every chain (its outside
+   * edges), so that line keeps its direction and only changes length. It moves straight across
+   * instead when it has no outside edges, when they do
    * not lie on one line within `parallelTolerance`, when their line runs within `minAcross` of
    * the chain, or when `slideAlong` rejects one of them. A node two non-parallel chains share
    * goes to where both moved lines cross; one shared by parallel chains moves once, with the
@@ -1745,6 +1747,10 @@ export class SpatialGraph<N extends object = NodeAttributes, E extends object = 
     const slideAlong = options.slideAlong;
     if (slideAlong !== undefined && typeof slideAlong !== 'function') {
       throw new TypeError('slideAlong must be a function; pass (edge) => boolean.');
+    }
+    const mode = options.mode ?? ShiftMode.KEEP_ANGLE;
+    if (!(Object.values(ShiftMode) as unknown[]).includes(mode)) {
+      throw new RangeError('mode must be ShiftMode.KEEP_ANGLE or ShiftMode.KEEP_LENGTH.');
     }
     if (!Array.isArray(chains) || chains.length === 0) {
       throw new TypeError('chains must be a nonempty array of edge arrays.');
@@ -1781,7 +1787,7 @@ export class SpatialGraph<N extends object = NodeAttributes, E extends object = 
       if (crossing !== undefined) {
         return Object.freeze({
           ...entry,
-          mode: 'corner' as const,
+          motion: 'corner' as const,
           direction: null,
           corner: Object.freeze([first, crossing] as const),
           along: Object.freeze([]),
@@ -1790,10 +1796,11 @@ export class SpatialGraph<N extends object = NodeAttributes, E extends object = 
 
       const outside = this.#graph.edges(key).filter((edge) => !used.has(edge));
       const sliding =
-        slideAlong === undefined ||
-        outside.every((edge) =>
-          Boolean(this.callback(() => slideAlong(this.edgeSnapshot(edge, cache)))),
-        );
+        mode === ShiftMode.KEEP_ANGLE &&
+        (slideAlong === undefined ||
+          outside.every((edge) =>
+            Boolean(this.callback(() => slideAlong(this.edgeSnapshot(edge, cache)))),
+          ));
       const { direction, slides } = sliding
         ? slideDirection(
             normal,
@@ -1804,7 +1811,7 @@ export class SpatialGraph<N extends object = NodeAttributes, E extends object = 
         : { direction: normal, slides: false };
       return Object.freeze({
         ...entry,
-        mode: slides ? ('slide' as const) : ('across' as const),
+        motion: slides ? ('slide' as const) : ('across' as const),
         direction,
         corner: null,
         along: Object.freeze(slides ? outside.map((edge) => this.edgeSnapshot(edge, cache)) : []),
@@ -1823,6 +1830,7 @@ export class SpatialGraph<N extends object = NodeAttributes, E extends object = 
     };
     const plan: ShiftPlan<N, E> = Object.freeze({
       revision: this.currentRevision,
+      mode,
       chains: Object.freeze(planned),
       nodes: Object.freeze(nodes),
       offsetsFor: (vector: Vector2D) => {
@@ -2006,7 +2014,7 @@ export class SpatialGraph<N extends object = NodeAttributes, E extends object = 
           const to = landing.get(keyOf(end))!;
           const line = entry.along[0];
           if (
-            entry.mode !== 'slide' ||
+            entry.motion !== 'slide' ||
             !line ||
             carried.has(end.key) ||
             distance(end.point, to) <= tolerance ||

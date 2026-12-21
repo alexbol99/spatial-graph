@@ -446,7 +446,7 @@ rounds farther than the tolerance off its edge throws before mutation. See
 <!-- example: shift-edges.ts -->
 
 ```ts
-import { SpatialGraph } from '@flatten-js/spatial-graph';
+import { ShiftMode, SpatialGraph } from '@flatten-js/spatial-graph';
 
 // Move a straight run of edges square to itself; the lines joined to it only stretch.
 const graph = new SpatialGraph<{}, { id: string }>({ coordinatePrecision: 0 });
@@ -501,7 +501,7 @@ const run = [
 // Plan once from the current coordinates; planning changes nothing.
 const plan = graph.planShift([run]);
 plan.chains[0]?.normal; // [0, 1]: left of the first edge's direction
-plan.nodes.map(({ mode }) => mode); // ['slide', 'slide', 'slide']
+plan.nodes.map(({ motion }) => motion); // ['slide', 'slide', 'slide']
 
 // Each drag frame scales the same plan on a fresh copy of the start state.
 const draft = graph.copy();
@@ -510,19 +510,45 @@ draft.moveNodes(plan.movesAt(plan.offsetsFor([40, 120]))); // only the part acro
 // Or plan and apply in one call. The slanted line slides, keeping its direction.
 const report = graph.shiftEdges([run], 120);
 graph.getEdgeBetween([-300, -400], [90, 120])?.attributes.id; // 'slanted'
+
+// KEEP_LENGTH (the old straight move): the run keeps its length and joined lines turn.
+const straight = graph.copy();
+straight.shiftEdges(
+  [
+    [
+      [
+        [90, 120],
+        [500, 120],
+      ],
+      [
+        [500, 120],
+        [1000, 120],
+      ],
+    ],
+  ],
+  30,
+  {
+    mode: ShiftMode.KEEP_LENGTH,
+  },
+);
+straight.getEdgeBetween([-300, -400], [90, 150])?.attributes.id; // 'slanted', now steeper
 ```
 
 `planShift(chains, options)` works out, without changing anything, how each node
 of one or more straight chains moves when the chains move square to themselves.
 A chain is a list of edges, in any order, that forms one simple path; it is
 treated as the straight line through its end nodes, and its unit `normal` points
-left of the direction its first given edge runs. Each chain node slides along the
+left of the direction its first given edge runs. `mode` picks how the lines
+joined to it behave: `ShiftMode.KEEP_ANGLE` (the default) keeps their angle,
+`ShiftMode.KEEP_LENGTH` keeps the chain's length and moves every node straight
+across, so joined lines turn. Under KEEP_ANGLE each chain node slides along the
 line joined to it from outside every chain, so that line keeps its direction and
-only changes length (`mode: 'slide'`, with the edges in `along`). It moves
+only changes length (`motion: 'slide'`, with the edges in `along`). It moves
 straight across instead (`'across'`) when it has no outside edges, when they do
 not lie on one line within `parallelTolerance` (|sin|, default 0.02), when their
 line runs within `minAcross` of the chain (|cos| against the normal, default
-0.25), or when `slideAlong(edge)` returns false for one of them. A node shared by
+0.25), or when `slideAlong(edge)` returns false for one of them; those three
+options apply to KEEP_ANGLE only. A node shared by
 two non-parallel chains goes to where both moved lines cross (`'corner'`); one
 shared by parallel chains moves once, with the first chain listed.
 `plan.movesAt(offsets)` scales the plan by one offset, or one per chain, into
@@ -608,7 +634,8 @@ direction of the edges they copy, and extensions continue their line's
 direction. `copyAttributes(edge, endpoints)` gives each new copy edge its
 metadata, once per edge added, so a run split by a crossing gets a call per piece;
 use it for fresh IDs. `extendAttributes(edge, endpoints)` does the same for
-extensions and defaults to the outside line's metadata. Edges the copy splits
+extensions and defaults to the outside line's metadata. With `ShiftMode.KEEP_LENGTH`
+the copy moves straight across and no lines are extended. Edges the copy splits
 keep their attributes on both pieces, as in `addPolyline`. See
 [copy-edges.ts](examples/copy-edges.ts).
 

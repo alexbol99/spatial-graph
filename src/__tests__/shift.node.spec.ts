@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { SpatialGraph } from '../index.js';
+import { ShiftMode, SpatialGraph } from '../index.js';
 import type { Point2D, Segment2D } from '../index.js';
 
 type Data = { id?: string; side?: string };
@@ -57,7 +57,7 @@ describe('planShift', () => {
     ]);
 
     expect(plan.chains[0]!.normal).toEqual([0, 1]);
-    expect(plan.nodes.map(({ mode }) => mode)).toEqual(['slide', 'slide']);
+    expect(plan.nodes.map(({ motion }) => motion)).toEqual(['slide', 'slide']);
     expect(plan.nodes[0]!.along).toHaveLength(2);
     expect(graph.revision).toBe(plan.revision); // Planning changes nothing.
 
@@ -108,7 +108,7 @@ describe('planShift', () => {
     ]);
     const slanted = plan.nodes.find(({ node }) => node.key === '0,0')!;
 
-    expect(slanted.mode).toBe('slide');
+    expect(slanted.motion).toBe('slide');
     close(slanted.direction!, [1, 1]); // Normal component 1 per unit offset.
     const moves = plan.movesAt(10);
     close(target(moves, [0, 0]), [10, 10]);
@@ -134,7 +134,7 @@ describe('planShift', () => {
         ],
       ],
     ]).nodes[0]!;
-    expect(node.mode).toBe('across');
+    expect(node.motion).toBe('across');
     expect(node.direction).toEqual([0, 1]);
 
     // A lower minAcross lets it slide.
@@ -149,7 +149,7 @@ describe('planShift', () => {
       ],
       { minAcross: 0.05 },
     ).nodes[0]!;
-    expect(loose.mode).toBe('slide');
+    expect(loose.motion).toBe('slide');
     close(loose.direction!, [10, 1]);
   });
 
@@ -176,7 +176,7 @@ describe('planShift', () => {
         ],
       ],
     ]).nodes[0]!;
-    expect(through.mode).toBe('slide');
+    expect(through.motion).toBe('slide');
     close(through.direction!, [1, 1]);
 
     const bent = graphOf([
@@ -201,8 +201,108 @@ describe('planShift', () => {
         ],
       ],
     ]).nodes[0]!;
-    expect(fork.mode).toBe('across');
+    expect(fork.motion).toBe('across');
     expect(fork.along).toEqual([]);
+  });
+
+  it('keeps chain length with ShiftMode.KEEP_LENGTH, keeping angles by default', () => {
+    const graph = graphOf([
+      [
+        [0, 0],
+        [100, 0],
+      ],
+      [
+        [-100, -100],
+        [0, 0],
+      ],
+      [
+        [100, 0],
+        [150, -100],
+      ],
+    ]);
+    const chain: Segment2D[][] = [
+      [
+        [
+          [0, 0],
+          [100, 0],
+        ],
+      ],
+    ];
+    expect(graph.planShift(chain).mode).toBe(ShiftMode.KEEP_ANGLE);
+    expect(graph.planShift(chain).nodes.map(({ motion }) => motion)).toEqual(['slide', 'slide']);
+
+    const calls: string[] = [];
+    const plan = graph.planShift(chain, {
+      mode: ShiftMode.KEEP_LENGTH,
+      slideAlong: () => {
+        calls.push('called');
+        return true;
+      },
+    });
+    expect(plan.mode).toBe('keep-length');
+    expect(calls).toEqual([]); // slideAlong applies to KEEP_ANGLE only.
+    expect(plan.nodes.map(({ motion, along }) => [motion, along.length])).toEqual([
+      ['across', 0],
+      ['across', 0],
+    ]);
+
+    graph.shiftEdges(chain, 10, { mode: ShiftMode.KEEP_LENGTH });
+    expect(
+      graph.getEdgeLength([
+        [0, 10],
+        [100, 10],
+      ]),
+    ).toBe(100);
+    expect(
+      graph.hasEdge([
+        [-100, -100],
+        [0, 10],
+      ]),
+    ).toBe(true);
+    expect(
+      graph.hasEdge([
+        [100, 10],
+        [150, -100],
+      ]),
+    ).toBe(true);
+    expect(() => graph.planShift(chain, { mode: 'keep' as never })).toThrow(RangeError);
+  });
+
+  it('copies straight across with KEEP_LENGTH, without extensions', () => {
+    const graph = graphOf([
+      [
+        [0, 0],
+        [0, 600],
+      ],
+      [
+        [0, 600],
+        [1000, 900],
+      ],
+      [
+        [1000, 0],
+        [0, 0],
+      ],
+    ]);
+    const result = graph.copyEdges(
+      [
+        [
+          [
+            [0, 0],
+            [0, 600],
+          ],
+        ],
+      ],
+      300,
+      {
+        tolerance: 1,
+        mode: ShiftMode.KEEP_LENGTH,
+      },
+    );
+    expect(result.edges[0]!.endpoints).toEqual([
+      [-300, 0],
+      [-300, 600],
+    ]);
+    expect(result.extensions).toEqual([]);
   });
 
   it('moves straight across when slideAlong rejects an outside edge', () => {
@@ -232,7 +332,7 @@ describe('planShift', () => {
       },
     ).nodes[0]!;
     expect(seen).toEqual(['curve']);
-    expect(node.mode).toBe('across');
+    expect(node.motion).toBe('across');
   });
 
   it('puts a node two crossing chains share where both moved lines cross', () => {
@@ -266,7 +366,7 @@ describe('planShift', () => {
       [0, 1],
       [-1, 0],
     ]);
-    expect(corner.mode).toBe('corner');
+    expect(corner.motion).toBe('corner');
     expect(corner.corner).toEqual([0, 1]);
     expect(plan.offsetsFor([3, 4])).toEqual([4, -3]);
 
@@ -313,7 +413,7 @@ describe('planShift', () => {
 
     // The other chain's edge is not an outside line, so the node slides along the slanted one.
     expect(shared.chains).toEqual([0, 1]);
-    expect(shared.mode).toBe('slide');
+    expect(shared.motion).toBe('slide');
     expect(shared.along.map((edge) => edge.endpoints)).toEqual([
       [
         [50, 0],

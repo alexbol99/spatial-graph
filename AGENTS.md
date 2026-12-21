@@ -77,8 +77,10 @@ local repository. Do not enforce fixed timing thresholds in correctness tests.
   that code. A plan is worked out once from the coordinates at planning time and
   only scaled by offsets; applying it goes through `moveNodes` or the private
   polyline core, never a second geometry path. Copies reuse `addPolyline` noding
-  in one revision. The defaults `minAcross` 0.25 and `parallelTolerance` 0.02 are
-  public behavior; change them only with docs and tests.
+  in one revision. The defaults `mode: ShiftMode.KEEP_ANGLE`, `minAcross` 0.25 and
+  `parallelTolerance` 0.02 are public behavior; change them only with docs and
+  tests. Use `ShiftMode.KEEP_ANGLE`/`KEEP_LENGTH` in code and recipes, not the
+  string values.
 - Edge direction is part of an edge's data. Any operation that replaces, joins or
   merges edges must keep a source-to-target direction it can explain: survivors
   keep the winner's direction, split pieces and copies keep the original's, and
