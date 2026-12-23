@@ -333,6 +333,50 @@ describe('addPolyline', () => {
     expect(result.edges[0]!.attributes.kind).toBe('wire');
   });
 
+  it('settles when merged contacts leave many pieces almost on one line', () => {
+    // Exact coordinates from a failing property run: rounding them hides the slivers.
+    const a: Point2D = [12.98, 11.89];
+    const b: Point2D = [12.262500466272924, 9.605330432079576];
+    const c: Point2D = [12.087394320612919, 9.047755599846406];
+    const d: Point2D = [11.95392216031818, 8.622752142065789];
+    const e: Point2D = [11.71547528753497, 7.863487099782407];
+    const f: Point2D = [11.66574572583152, 7.70513770593721];
+    const graph = graphOf(
+      [a, b],
+      [b, d],
+      [d, e],
+      [e, f],
+      [f, [10.7, 4.63]],
+      [f, [18.22, 11.32]],
+      [
+        [18.22, 11.32],
+        [18.65, 17.82],
+      ],
+      [[18.65, 17.82], a],
+      [a, c],
+      [c, e],
+      [f, d],
+      [d, c],
+      [c, b],
+    );
+    const before = new Set(graph.getNodes().map((node) => node.key));
+    const revision = graph.revision;
+    const stroke: Point2D[] = [
+      [13.1, 6.37],
+      [1.89, 16.6],
+      [8.72, 2.15],
+      [18.79, 19.63],
+      [13.01, 5.45],
+      [17.42, 19.18],
+    ];
+    graph.addPolyline(stroke, { tolerance: 2, attributes: {} });
+
+    expect(graph.revision).toBe(revision + 1);
+    // Two free stroke vertices and at most one contact per run: no nodes from sliver crossings.
+    expect(graph.getNodes().filter((node) => !before.has(node.key)).length).toBeLessThanOrEqual(7);
+    expect(graph.planarize().changed).toBe(false);
+  });
+
   it('leaves nothing for planarize to fix after successive strokes', () => {
     const coordinate = fc.integer({ min: 0, max: 2000 }).map((value) => value / 100);
     const point = fc.tuple(coordinate, coordinate) as fc.Arbitrary<Point2D>;
