@@ -11,7 +11,8 @@ using these recipes in a 1.x project; 2.0 includes breaking changes. Sections
 marked (2.1) need 2.1.0 or later: getIncidentEdges, SpatialEdge.otherEnd,
 getEdgesByLeftTurn, walkEdges, findNearestEdge options, addPolyline, moveNode
 snapTolerance, snapPoint and pruneIsolated removals. Sections marked (2.2) need
-2.2.0 or later: planShift, shiftEdges, copyEdges and ShiftMode.
+2.2.0 or later: planShift, shiftEdges, copyEdges and ShiftMode. Sections marked (2.3)
+need 2.3.0 or later: rerouteEdges.
 
 Install @flatten-js/spatial-graph and its peer @flatten-js/core. ESM and CommonJS
 are supported on Node.js 22+. Import from the package root only. For consumers,
@@ -137,6 +138,7 @@ getGraphAttribute/setGraphAttribute/getGraphAttributes/replaceGraphAttributes.
 | splitEdge/joinNode/collapseDegree2Node | Report with changed/reason and resulting elements |
 | planShift | ShiftPlan {revision, mode, chains, nodes, offsetsFor, movesAt}; never mutates |
 | shiftEdges | MutationReport, as moveNodes |
+| rerouteEdges | {changed, moved, ends, connectors, splits, passed}; one revision; throws before mutation |
 | copyEdges | {edges, extensions, splits, joins, collapsed}; one revision; throws before mutation |
 | mergeNodeAttributes/mergeEdgeAttributes | Updated snapshot or null; never creates an element |
 | getShortestPath/route | Structured result or null |
@@ -777,6 +779,89 @@ extendAttributes defaults to the outside line's metadata. Existing edges the
 copy splits keep their attributes on both pieces. KEEP_LENGTH copies straight across
 with no extensions. Result: {edges, extensions,
 splits, joins, collapsed}.
+
+## Move a segment, keep its junctions (2.3)
+
+<!-- example: reroute-edges.ts -->
+
+```ts
+import { SpatialGraph } from '@flatten-js/spatial-graph';
+
+// Move one segment of a longer line; the line that goes on past it and the junction stay.
+const graph = new SpatialGraph<{}, { id: string }>({ coordinatePrecision: 0 });
+graph.addEdges([
+  {
+    endpoints: [
+      [0, 0],
+      [800, 0],
+    ],
+    attributes: { id: 'segment' },
+  },
+  {
+    endpoints: [
+      [800, 0],
+      [1600, 0],
+    ],
+    attributes: { id: 'goes-on' },
+  },
+  {
+    endpoints: [
+      [800, 0],
+      [800, 600],
+    ],
+    attributes: { id: 'crossing' },
+  },
+]);
+const plan = graph.planShift([
+  [
+    [
+      [0, 0],
+      [800, 0],
+    ],
+  ],
+]);
+
+// Down: the crossing line is carried on by a connector to the end that left the junction.
+const result = graph.rerouteEdges(plan, -70, {
+  connectAttributes: (edge) => ({ id: `${edge?.attributes.id}-connector` }),
+});
+result.connectors.map((edge) => edge.endpoints); // [[[800, 0], [800, -70]]]
+result.ends.map(({ edge, to }) => [edge.attributes.id, to]); // [['segment', [800, -70]]]
+graph.getEdgeBetween([800, 0], [1600, 0])?.attributes.id; // 'goes-on', where it was
+
+// Back past the junction: the connector is used up and the end lands on the crossing line.
+const back = graph.planShift([
+  [
+    [
+      [0, -70],
+      [800, -70],
+    ],
+  ],
+]);
+const landed = graph.rerouteEdges(back, 120);
+landed.splits.map(({ removed }) => removed.attributes.id); // ['crossing']
+```
+
+rerouteEdges(chainsOrPlan, offsets, {tolerance?, connectAttributes?, conflict and
+shift options}) applies a planShift plan like shiftEdges, but the chain's end
+nodes stay behind when other lines need them. Per chain end:
+- one straight outside line: slides along it (whole node moves, listed in moved);
+- outside lines that are not one line, or run along the chain: the node stays, the
+  end steps off along the outside line on the side it moves to, else the squarest
+  one, else square to the chain. Landing on a line splits it (splits); otherwise a
+  new edge connects it (connectors);
+- past the far node of the line it slides along: goes on from that node by the same
+  rules; a sole outside line is used up, one that runs through stays.
+Use shiftEdges to take joined lines along, rerouteEdges to leave them in place.
+Chain edges and staying edges keep keys and metadata. A node left behind keeps its
+metadata, the end gets new node metadata. connectAttributes(edge, endpoints,
+lines) runs once per connector: edge is the line it carries on or null when square,
+lines all outside edges at the joint. Default copies edge, else lines[0], so give
+fresh IDs there. tolerance: an end this near its line's far node goes onto it (default 0).
+ends: {edge: pre-call snapshot, from, to} per edge end that left its node, used-up
+edges included. passed: nodes left with one straight line through them; call
+joinNode on them if their metadata allows. Needs a KEEP_ANGLE plan (KEEP_LENGTH
+throws). O(graph) per call: it works on a copy and commits one revision.
 
 ## Connectivity and cleanup
 

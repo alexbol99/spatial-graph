@@ -25,6 +25,7 @@ Read the first three before editing a graph; choose the rest by the task at hand
 | [nearest-node.ts](nearest-node.ts) | Indexed node exclusion with coordinates/snapshots, reference-scan parity, empty results and canonical precision |
 | [drop-node.ts](drop-node.ts) | Snapping drops in one revision: split a nearby edge and join it, merge into a nearby node, plain move, nonmutating `snapPoint` preview |
 | [shift-edges.ts](shift-edges.ts) | Slide-move: a nonmutating `planShift` plan, slanted outside lines that keep their direction, a plan reused on drag-frame copies, `ShiftMode.KEEP_LENGTH` for the straight move, offsets from a drag vector, two runs sharing a corner, quantization at precision 0 |
+| [reroute-edges.ts](reroute-edges.ts) | Reroute: one segment moves while the junction and the line past it stay, a connector with its own metadata, back past the junction onto the crossing line |
 | [copy-edges.ts](copy-edges.ts) | Offset copy: copy ends carried straight on outward (extensions) or splitting lines inward, a closed slanted join, fresh IDs through `copyAttributes`, the original left in place |
 | [planarize.ts](planarize.ts) | Crossing geometry versus adjacency, all cuts in one edit, idempotence, edge-once path decomposition |
 | [cleanup.ts](cleanup.ts) | Explicit component/stub policy, removal counts, pruning orphaned nodes, safe joins that preserve bends, a closed cycle |

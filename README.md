@@ -556,6 +556,84 @@ fresh `copy()` of the start state. `shiftEdges(chainsOrPlan, offsets, options)`
 plans (unless given a plan) and moves in one transaction under the usual
 conflict policy. See [shift-edges.ts](examples/shift-edges.ts).
 
+**Move a segment and leave its junctions in place (2.3)**
+
+<!-- example: reroute-edges.ts -->
+
+```ts
+import { SpatialGraph } from '@flatten-js/spatial-graph';
+
+// Move one segment of a longer line; the line that goes on past it and the junction stay.
+const graph = new SpatialGraph<{}, { id: string }>({ coordinatePrecision: 0 });
+graph.addEdges([
+  {
+    endpoints: [
+      [0, 0],
+      [800, 0],
+    ],
+    attributes: { id: 'segment' },
+  },
+  {
+    endpoints: [
+      [800, 0],
+      [1600, 0],
+    ],
+    attributes: { id: 'goes-on' },
+  },
+  {
+    endpoints: [
+      [800, 0],
+      [800, 600],
+    ],
+    attributes: { id: 'crossing' },
+  },
+]);
+const plan = graph.planShift([
+  [
+    [
+      [0, 0],
+      [800, 0],
+    ],
+  ],
+]);
+
+// Down: the crossing line is carried on by a connector to the end that left the junction.
+const result = graph.rerouteEdges(plan, -70, {
+  connectAttributes: (edge) => ({ id: `${edge?.attributes.id}-connector` }),
+});
+result.connectors.map((edge) => edge.endpoints); // [[[800, 0], [800, -70]]]
+result.ends.map(({ edge, to }) => [edge.attributes.id, to]); // [['segment', [800, -70]]]
+graph.getEdgeBetween([800, 0], [1600, 0])?.attributes.id; // 'goes-on', where it was
+
+// Back past the junction: the connector is used up and the end lands on the crossing line.
+const back = graph.planShift([
+  [
+    [
+      [0, -70],
+      [800, -70],
+    ],
+  ],
+]);
+const landed = graph.rerouteEdges(back, 120);
+landed.splits.map(({ removed }) => removed.attributes.id); // ['crossing']
+```
+
+`shiftEdges` moves whole nodes, so every edge at a moved node goes along.
+`rerouteEdges(chainsOrPlan, offsets, options)` applies the same plan but lets the
+chain's ends leave the lines they join: one transaction, one revision. An end with
+one straight outside line slides along it, as in `shiftEdges`. At a junction, or
+where the line only goes on, the node stays and the end steps off along the outside
+line that leads that way: it splits that line where it lands on it (`splits`), or a
+new edge connects it (`connectors`). Without such a line the connector runs square to
+the chain. An end that slides past the far node of its line goes on from there by the
+same rules. Inner chain nodes move as in `shiftEdges`. Edges that move or stay keep
+their keys and metadata; `connectAttributes(edge, endpoints, lines)` gives connectors
+theirs: `edge` is the line a connector carries on, or null when it runs square, and
+`lines` are all outside edges at the joint. The default copies `edge`, else the first line. `ends` tells where each edge's end went,
+and `passed` lists nodes left with one straight line through them, for `joinNode`.
+It needs a `KEEP_ANGLE` plan, and copies the graph once per call. See
+[reroute-edges.ts](examples/reroute-edges.ts).
+
 **Copy a run beside itself (2.2)**
 
 <!-- example: copy-edges.ts -->
@@ -952,7 +1030,7 @@ a component differs from the previous BFS traversal; do not use it as a route.
 | Membership and geometry | `getNode`, `getNodeByKey`, `getNodeKey`, `getEdge`, `getEdgeBetween`, `hasNode`, `hasEdge`, `getNodeType`, `getNodeDegree`, `getEdgeMidpoint`, `getEdgeLength` |
 | Collections | `getNodes`, `getEdges`, `getNodePoints`, `getEdgeSegments`, `getNeighbors`, `getIncidentEdges`, `getNodesByType`, `getJunctions`, `getStubs`, `getConnectedComponents` |
 | Metadata | `getNodeAttributes`, `getEdgeAttributes`, `mergeNodeAttributes`, `mergeEdgeAttributes`, node/edge label getters/setters, graph attribute methods |
-| Edits | `addNode`, `addEdge`, `addEdges`, `addPolyline`, `removeNode(s)`, `removeEdge(s)`, `removeStubNode`, `clear`, `moveNode(s)`, `mergeNodeInto`, `splitEdge`, `joinNode`, `collapseDegree2Node`, `union`, `shiftEdges`, `copyEdges` |
+| Edits | `addNode`, `addEdge`, `addEdges`, `addPolyline`, `removeNode(s)`, `removeEdge(s)`, `removeStubNode`, `clear`, `moveNode(s)`, `mergeNodeInto`, `splitEdge`, `joinNode`, `collapseDegree2Node`, `union`, `shiftEdges`, `rerouteEdges`, `copyEdges` |
 | Traversal | `bfs`, `bfsFromNode`, `dfs`, `dfsFromNode`, `walkEdges` |
 | Algorithms | `planShift`, `findNearestNode`, `findNearestEdge`, `snapPoint`, `getShortestPath`, `route`, `getPathLength`, `getLongestEdge`, `findPaths`, `findTerminalPaths`, `planarize`, `mergeNearbyNodes`, orthogonality/left-turn queries (`getNeighborsByLeftTurn`, `getEdgesByLeftTurn`) |
 | Copies and adapters | `copy`, `emptyCopy`, `nullCopy`, `getSubgraph`, `export`, `import`, `fromJSON`, `fromLegacyJSON`, Graphology/Flatten/GeoJSON methods, `fromPoints` |
