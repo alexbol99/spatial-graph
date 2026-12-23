@@ -44,6 +44,9 @@ import {
   onOneLine,
   slideDirection,
 } from './algorithms/shift.js';
+import { stepOff } from './algorithms/reroute.js';
+import type { OutsideLine, StepOff } from './algorithms/reroute.js';
+import type { ShiftLimits } from './algorithms/shift.js';
 import { PathAlgorithm, ShiftMode } from './types.js';
 import { nearestKey } from './algorithms/nearest.js';
 import { classifyNode } from './algorithms/classification.js';
@@ -85,6 +88,9 @@ import type {
   PolylineSplit,
   RemovalReport,
   RemoveOptions,
+  RerouteEdgesOptions,
+  RerouteEdgesResult,
+  ReroutedEnd,
   RouteResult,
   Segment2D,
   SnapPointOptions,
@@ -147,8 +153,16 @@ type ShiftSource<N extends object, E extends object> =
   | readonly ShiftChainInput<N, E>[]
   | ShiftPlan<N, E>;
 
-/** Plans made by planShift, recognized when applied. */
-const shiftPlans = new WeakSet<object>();
+/** The plan node with this key. */
+function planNode<N extends object, E extends object>(
+  plan: ShiftPlan<N, E>,
+  key: string,
+): SpatialNode<N> {
+  return plan.nodes.find(({ node }) => node.key === key)!.node;
+}
+
+/** Plans made by planShift, recognized when applied, with the limits they were made with. */
+const shiftPlans = new WeakMap<object, ShiftLimits>();
 
 const VIRTUAL_SOURCE_KEY = '@from';
 const VIRTUAL_TARGET_KEY = '@to';
@@ -1838,7 +1852,7 @@ export class SpatialGraph<N extends object = NodeAttributes, E extends object = 
         });
       },
     });
-    shiftPlans.add(plan);
+    shiftPlans.set(plan, limits);
     return plan;
   }
 
@@ -1921,6 +1935,212 @@ export class SpatialGraph<N extends object = NodeAttributes, E extends object = 
       const plan = this.resolvePlan(source, options);
       return this.move(plan.movesAt(offsets), options);
     });
+  }
+
+  /**
+   * Move straight chains square to themselves and leave the lines they join where they are: one
+   * transaction and one revision. A chain end with one straight outside line slides along it, as in
+   * shiftEdges. An end whose outside lines are not one line, or run on along the chain, leaves its
+   * node to them and steps off along the outside line that leads that way, splitting it where the
+   * end lands on it or carried on by a new connector; without such a line the connector runs square
+   * to the chain. An end that slides past the far node of its line goes on from there by the same
+   * rules. Inner chain nodes move as in shiftEdges. Chain edges and the edges that stay keep their
+   * keys and metadata; a node left behind keeps its metadata and the end gets new node metadata.
+   * Needs a KEEP_ANGLE plan; a plan's own options stand. Works on a copy of the graph, so the cost
+   * grows with its size.
+   * @throws Before mutation for invalid chains, plans, offsets, options, callbacks or callback
+   * results, for plan nodes or edges missing from this graph, and when a contact rounds off its edge.
+   */
+  rerouteEdges(
+    source: ShiftSource<N, E>,
+    offsets: number | readonly number[],
+    options: RerouteEdgesOptions<N, E> = {},
+  ): RerouteEdgesResult<N, E> {
+    return this.guarded(() => {
+      if (options === null || typeof options !== 'object') {
+        throw new TypeError('rerouteEdges options must be an object.');
+      }
+      const tolerance = options.tolerance ?? 0;
+      if (typeof tolerance !== 'number') {
+        throw new RangeError('tolerance must be a finite nonnegative number.');
+      }
+      validateTolerance(tolerance);
+      const { connectAttributes } = options;
+      if (connectAttributes !== undefined && typeof connectAttributes !== 'function') {
+        throw new TypeError(
+          'connectAttributes must be a function; pass (edge, endpoints) => attributes.',
+        );
+      }
+      const plan = this.resolvePlan(source, options);
+      if (plan.mode !== ShiftMode.KEEP_ANGLE) {
+        throw new RangeError('rerouteEdges needs a plan made with ShiftMode.KEEP_ANGLE.');
+      }
+
+      const moves = plan.movesAt(offsets);
+      const steps = this.planSteps(plan, offsets, Math.max(tolerance, this.positionTolerance));
+      const stepping = new Set(steps.map(({ node }) => node));
+      const whole = moves.filter(([from]) => !stepping.has(this.getNodeKey(from)));
+      if (!whole.length && !steps.length) {
+        return { changed: false, moved: [], ends: [], connectors: [], splits: [], passed: [] };
+      }
+
+      const models = new Map(steps.map(({ model }) => [model, this.edgeSnapshot(model)]));
+      const spent = new Map(
+        steps.flatMap((step) =>
+          step.spent === null ? [] : [[step.spent, this.edgeSnapshot(step.spent)] as const],
+        ),
+      );
+      const draft = this.cloneGraph('all');
+      draft.edgeSequence = this.edgeSequence;
+      draft.leaveNodes(steps, whole, options);
+      const { edges, splits } = draft.polyline(
+        steps
+          .filter(({ joint, to }) => joint !== this.getNodeKey(to))
+          .map(({ jointPoint, to, model }) => ({
+            points: [jointPoint, to],
+            closed: false,
+            attributes: (endpoints) => {
+              const edge = models.get(model)!;
+              return connectAttributes
+                ? this.callback(() => connectAttributes(edge, endpoints))
+                : (edge.attributes as E);
+            },
+          })),
+        0,
+      );
+
+      this.#graph = draft.#graph;
+      this.#nodeIndex = draft.#nodeIndex;
+      this.#edgeIndex = draft.#edgeIndex;
+      this.edgeSequence = draft.edgeSequence;
+      this.currentRevision++;
+
+      const placed = (point: Point2D) => freezePoint(this.canonical(point));
+      const chainEdges = plan.chains.flatMap((chain) => chain.edges);
+      const ends = steps.flatMap(({ node, spent: line, jointPoint, to }): ReroutedEnd<N, E>[] => {
+        const from = planNode(plan, node);
+        return [
+          ...chainEdges
+            .filter((edge) => edge.otherEnd(from))
+            .map((edge) => ({ edge, from: from.point, to: placed(to) })),
+          ...(line === null
+            ? []
+            : [{ edge: spent.get(line)!, from: from.point, to: placed(jointPoint) }]),
+        ];
+      });
+      return {
+        changed: true,
+        moved: whole.map(([from, to]) => Object.freeze([from, placed(to)] as const)),
+        ends,
+        connectors: edges.flat(),
+        splits,
+        passed: steps
+          .filter(({ node, kept }) => kept.length > 0 && this.#graph.hasNode(node))
+          .map(({ node }) => this.nodeSnapshot(node))
+          .filter(({ type }) => type === 'intermediate'),
+      };
+    });
+  }
+
+  /** The chain ends of a plan that leave their nodes when it is applied at these offsets. */
+  private planSteps(
+    plan: ShiftPlan<N, E>,
+    offsets: number | readonly number[],
+    tolerance: number,
+  ): StepOff[] {
+    const missing = () =>
+      new Error(
+        'Plan edge does not exist; apply a plan to the graph state it was made from or a copy of it.',
+      );
+    const moving = new Set(
+      plan.chains.flatMap(({ edges }) =>
+        edges.map((edge) => {
+          const key = this.edgeKey(edge);
+          if (key === undefined) {
+            throw missing();
+          }
+          return key;
+        }),
+      ),
+    );
+    const linesAt = (node: string): OutsideLine[] =>
+      this.#graph
+        .edges(node)
+        .filter((edge) => !moving.has(edge))
+        .map((edge) => {
+          const far = this.#graph.opposite(node, edge);
+          return { edge, far, farPoint: pointOf(this.#graph.getNodeAttributes(far)) };
+        });
+    const limits = shiftPlans.get(plan)!;
+
+    return plan.nodes.flatMap(({ node, chains, motion }) => {
+      const index = chains[0]!;
+      const { nodes, normal } = plan.chains[index]!;
+      const offset = typeof offsets === 'number' ? offsets : offsets[index]!;
+      const isEnd = [nodes[0], nodes.at(-1)].some((end) => end?.key === node.key);
+
+      if (!isEnd || chains.length > 1 || motion === 'corner' || offset === 0) {
+        return [];
+      }
+      const sign = Math.sign(offset);
+      const step = stepOff({
+        node: this.getNodeKey(node.point),
+        point: node.point,
+        way: [normal[0] * sign, normal[1] * sign],
+        distance: Math.abs(offset),
+        slides: motion === 'slide',
+        tolerance,
+        limits,
+        linesAt,
+      });
+      return step ? [step] : [];
+    });
+  }
+
+  /**
+   * Move chain ends off their nodes together with the whole-node moves, leaving the kept edges in
+   * place under their own keys. Runs on a draft: the graph is inconsistent between the steps.
+   */
+  private leaveNodes(
+    steps: readonly StepOff[],
+    whole: ReadonlyArray<readonly [Point2D, Point2D]>,
+    options: ConflictOptions<N, E>,
+  ): void {
+    const targets = new Map(whole.map(([from, to]) => [this.getNodeKey(from), this.canonical(to)]));
+    for (const { node, kept, to } of steps) {
+      if (!kept.length) {
+        targets.set(node, this.canonical(to));
+      }
+    }
+    const back = emptyPlan<N, E>();
+    const off = emptyPlan<N, E>();
+    const keptEdges = new Set(steps.flatMap(({ kept }) => kept));
+    for (const key of keptEdges) {
+      const [source, target] = this.#graph.extremities(key).map((node) => {
+        const point = targets.get(node);
+        return point ? pointKey(point) : node;
+      }) as [string, string];
+      if (source !== target) {
+        back.edges.push({ key, source, target, data: this.#graph.getEdgeAttributes(key).data });
+      }
+    }
+    off.removeEdges = [
+      ...keptEdges,
+      ...steps.flatMap(({ spent }) => (spent === null ? [] : [spent])),
+    ];
+    for (const { node, kept } of steps) {
+      if (kept.length) {
+        const record = this.#graph.getNodeAttributes(node);
+        back.nodes.set(node, { ...record });
+        off.nodes.set(node, { ...record, data: this.newNodeData() });
+      }
+    }
+    this.apply(off);
+    this.move(
+      [...whole, ...steps.map(({ node, to }) => [this.nodeSnapshot(node), to] as const)],
+      options,
+    );
+    this.apply(back);
   }
 
   /**

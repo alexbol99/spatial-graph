@@ -4,7 +4,7 @@ Guidance for AI coding agents working in this repository. For agents *using* the
 package in another project, see [llms.txt](llms.txt).
 `CLAUDE.md` imports this file; keep contributor instructions here rather than
 maintaining a second copy. The current checkout implements the 2.x API (the breaking 2.0
-redesign plus the additive 2.1 and 2.2 features), with package version `2.2.0`. Check
+redesign plus the additive 2.1, 2.2 and 2.3 features), with package version `2.3.0`. Check
 npm/release status when discussing publication.
 
 ## What this is
@@ -81,6 +81,10 @@ local repository. Do not enforce fixed timing thresholds in correctness tests.
   `parallelTolerance` 0.02 are public behavior; change them only with docs and
   tests. Use `ShiftMode.KEEP_ANGLE`/`KEEP_LENGTH` in code and recipes, not the
   string values.
+- Reroute (`rerouteEdges`) decides per chain end in `src/algorithms/reroute.ts` and
+  applies on a draft copy whose storage replaces the graph's, so it stays one revision
+  and throws before any change. Report straight nodes left behind in `passed`; do not
+  join them, because that depends on the caller's metadata.
 - Constructor and static import metadata schemas are defaulted or supplied
   explicitly. Keep `NoInfer` on their option arguments so coordinate policies
   cannot be inferred as required node attributes. Check ESM and CJS declarations.

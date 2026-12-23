@@ -447,6 +447,52 @@ export interface ShiftEdgesOptions<
   E extends object = EdgeAttributes,
 > extends ShiftOptions<N, E>,
     ConflictOptions<N, E> {}
+/** rerouteEdges options: how ends leave their nodes, and the move conflict policy. */
+export interface RerouteEdgesOptions<
+  N extends object = NodeAttributes,
+  E extends object = EdgeAttributes,
+> extends Omit<ShiftOptions<N, E>, 'mode'>,
+    ConflictOptions<N, E> {
+  /**
+   * An end that comes within this distance of the far node of the line it slides along goes all
+   * the way onto that node, so no sliver of the line is left. Default 0.
+   */
+  tolerance?: number;
+  /**
+   * Metadata of each edge added to connect an end again. `edge` is the outside edge the connector
+   * carries on, or, when it runs square to the chain, the first outside edge at the joint; `endpoints` is the new edge.
+   * Defaults to a copy of `edge.attributes`.
+   */
+  connectAttributes?: (edge: SpatialEdge<N, E>, endpoints: Segment2D) => E;
+}
+/** Where one edge's end went when rerouteEdges took it off its node. */
+export interface ReroutedEnd<N extends object = NodeAttributes, E extends object = EdgeAttributes> {
+  /** The edge as it was before the call: a chain edge, or an outside edge used up by the end. */
+  readonly edge: SpatialEdge<N, E>;
+  readonly from: Point2D;
+  /** Current position; for a used-up edge, its far node, where it collapsed. */
+  readonly to: Point2D;
+}
+/** Result of rerouteEdges. */
+export interface RerouteEdgesResult<
+  N extends object = NodeAttributes,
+  E extends object = EdgeAttributes,
+> {
+  readonly changed: boolean;
+  /** Nodes that moved with every edge on them, from and to canonical positions. */
+  readonly moved: ReadonlyArray<readonly [Point2D, Point2D]>;
+  /** Edge ends that left their node; other edges there stayed or were used up. */
+  readonly ends: readonly ReroutedEnd<N, E>[];
+  /** Edges added to connect the ends again; connections along existing edges reuse them. */
+  readonly connectors: SpatialEdge<N, E>[];
+  /** Pre-existing edges the connections split, as in addPolyline. */
+  readonly splits: PolylineSplit<N, E>[];
+  /**
+   * Nodes an end left with nothing but one straight line running through them. joinNode removes
+   * them where the metadata of the two edges allows it.
+   */
+  readonly passed: SpatialNode<N>[];
+}
 /** copyEdges options. */
 export interface CopyEdgesOptions<
   N extends object = NodeAttributes,

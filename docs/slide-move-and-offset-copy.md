@@ -81,3 +81,23 @@ metadata, which survives splits, joins and merges because pieces of a straight
 line share it. First-class oriented edges would be a separate feature with its
 own design (joins of disagreeing pieces, opposite-edge conflicts, reversal,
 one-way routing, serialization); see the directed-edges step in #5.
+
+## Reroute (2.3)
+
+`shiftEdges` is a list of node moves, so every edge at a moved node goes along. When
+one segment of a longer line moves, the line past it must not. `rerouteEdges` (#42)
+applies the same plan per edge end instead. It is a method and not a `ShiftMode`
+because a plan's `movesAt` can only describe nodes that move whole.
+
+The rules for one chain end are pure (`src/algorithms/reroute.ts`): slide while there
+is one straight outside line, step off when there is not, and go on from the far node
+when the slide passes it. The last rule keeps a repeated edit reversible: dragging a
+segment off a junction and back uses the connector up and merges into the junction.
+
+The edit runs on a copy of the graph with the existing moves and polyline noding, and
+the copy's storage replaces the original at the end. That gives one revision and no
+partial state when a callback throws, at the cost of O(graph) per call. A local plan
+is possible later without changing the API.
+
+Nodes left with one straight line through them are reported (`passed`), not joined:
+whether two edges may become one depends on their metadata.
