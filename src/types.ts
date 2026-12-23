@@ -459,11 +459,16 @@ export interface RerouteEdgesOptions<
    */
   tolerance?: number;
   /**
-   * Metadata of each edge added to connect an end again. `edge` is the outside edge the connector
-   * carries on, or, when it runs square to the chain, the first outside edge at the joint; `endpoints` is the new edge.
-   * Defaults to a copy of `edge.attributes`.
+   * Metadata of each edge added to connect an end again; `endpoints` is the new edge, from the
+   * joint to the end. `edge` is the outside edge the connector carries on, or null when it runs
+   * square to the chain; `lines` are all outside edges at the joint. Both are as before the call.
+   * Defaults to a copy of the attributes of `edge`, or else of the first of `lines`.
    */
-  connectAttributes?: (edge: SpatialEdge<N, E>, endpoints: Segment2D) => E;
+  connectAttributes?: (
+    edge: SpatialEdge<N, E> | null,
+    endpoints: Segment2D,
+    lines: readonly SpatialEdge<N, E>[],
+  ) => E;
 }
 /** Where one edge's end went when rerouteEdges took it off its node. */
 export interface ReroutedEnd<N extends object = NodeAttributes, E extends object = EdgeAttributes> {

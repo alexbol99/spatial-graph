@@ -599,7 +599,7 @@ const plan = graph.planShift([
 
 // Down: the crossing line is carried on by a connector to the end that left the junction.
 const result = graph.rerouteEdges(plan, -70, {
-  connectAttributes: (edge) => ({ id: `${edge.attributes.id}-connector` }),
+  connectAttributes: (edge) => ({ id: `${edge?.attributes.id}-connector` }),
 });
 result.connectors.map((edge) => edge.endpoints); // [[[800, 0], [800, -70]]]
 result.ends.map(({ edge, to }) => [edge.attributes.id, to]); // [['segment', [800, -70]]]
@@ -627,8 +627,9 @@ line that leads that way: it splits that line where it lands on it (`splits`), o
 new edge connects it (`connectors`). Without such a line the connector runs square to
 the chain. An end that slides past the far node of its line goes on from there by the
 same rules. Inner chain nodes move as in `shiftEdges`. Edges that move or stay keep
-their keys and metadata; `connectAttributes(edge, endpoints)` gives connectors theirs
-and defaults to a copy of the outside edge's. `ends` tells where each edge's end went,
+their keys and metadata; `connectAttributes(edge, endpoints, lines)` gives connectors
+theirs: `edge` is the line a connector carries on, or null when it runs square, and
+`lines` are all outside edges at the joint. The default copies `edge`, else the first line. `ends` tells where each edge's end went,
 and `passed` lists nodes left with one straight line through them, for `joinNode`.
 It needs a `KEEP_ANGLE` plan, and copies the graph once per call. See
 [reroute-edges.ts](examples/reroute-edges.ts).

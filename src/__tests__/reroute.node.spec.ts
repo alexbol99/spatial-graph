@@ -178,14 +178,30 @@ describe('rerouteEdges', () => {
 
   it('asks connectAttributes once per added edge', () => {
     const graph = graphOf(RUN, ON, UP);
-    const connectAttributes = vi.fn((edge: { attributes: Readonly<Data> }) => ({
-      id: `${edge.attributes.id}-connector`,
+    const connectAttributes = vi.fn((edge: { attributes: Readonly<Data> } | null) => ({
+      id: `${edge?.attributes.id}-connector`,
     }));
 
     const { connectors } = reroute(graph, -70, { connectAttributes });
 
     expect(connectAttributes).toHaveBeenCalledTimes(1);
     expect(connectors[0]?.attributes.id).toBe('up-connector');
+  });
+
+  it('gives connectAttributes every line at the joint when none leads the way', () => {
+    const graph = graphOf(RUN, ON, [[800, 0], [1600, 40], 'fork']);
+
+    const { connectors } = reroute(graph, -70, {
+      connectAttributes: (edge, _endpoints, lines) => ({
+        id: [edge?.attributes.id ?? 'none', ...lines.map((line) => line.attributes.id)].join(),
+      }),
+    });
+
+    expect(connectors[0]?.attributes.id).toBe('none,on,fork');
+    expect(connectors[0]?.endpoints).toEqual([
+      [800, 0],
+      [800, -70],
+    ]);
   });
 
   it('moves inner nodes of a chain with the branches on them', () => {
@@ -234,9 +250,9 @@ describe('rerouteEdges', () => {
     ).toThrow('no metadata');
     expect(() =>
       reroute(graph, -70, {
-        connectAttributes: ({ attributes }) => {
+        connectAttributes: () => {
           graph.clear();
-          return { ...attributes };
+          return { id: 'connector' };
         },
       }),
     ).toThrow(/callback/);

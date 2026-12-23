@@ -823,7 +823,7 @@ const plan = graph.planShift([
 
 // Down: the crossing line is carried on by a connector to the end that left the junction.
 const result = graph.rerouteEdges(plan, -70, {
-  connectAttributes: (edge) => ({ id: `${edge.attributes.id}-connector` }),
+  connectAttributes: (edge) => ({ id: `${edge?.attributes.id}-connector` }),
 });
 result.connectors.map((edge) => edge.endpoints); // [[[800, 0], [800, -70]]]
 result.ends.map(({ edge, to }) => [edge.attributes.id, to]); // [['segment', [800, -70]]]
@@ -854,9 +854,10 @@ nodes stay behind when other lines need them. Per chain end:
   rules; a sole outside line is used up, one that runs through stays.
 Use shiftEdges to take joined lines along, rerouteEdges to leave them in place.
 Chain edges and staying edges keep keys and metadata. A node left behind keeps its
-metadata, the end gets new node metadata. connectAttributes(edge, endpoints) runs
-once per connector; default copies the outside edge's metadata, so give fresh IDs
-there. tolerance: an end this near its line's far node goes onto it (default 0).
+metadata, the end gets new node metadata. connectAttributes(edge, endpoints,
+lines) runs once per connector: edge is the line it carries on or null when square,
+lines all outside edges at the joint. Default copies edge, else lines[0], so give
+fresh IDs there. tolerance: an end this near its line's far node goes onto it (default 0).
 ends: {edge: pre-call snapshot, from, to} per edge end that left its node, used-up
 edges included. passed: nodes left with one straight line through them; call
 joinNode on them if their metadata allows. Needs a KEEP_ANGLE plan (KEEP_LENGTH

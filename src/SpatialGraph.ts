@@ -1968,7 +1968,7 @@ export class SpatialGraph<N extends object = NodeAttributes, E extends object = 
       const { connectAttributes } = options;
       if (connectAttributes !== undefined && typeof connectAttributes !== 'function') {
         throw new TypeError(
-          'connectAttributes must be a function; pass (edge, endpoints) => attributes.',
+          'connectAttributes must be a function; pass (edge, endpoints, lines) => attributes.',
         );
       }
       const plan = this.resolvePlan(source, options);
@@ -1984,7 +1984,9 @@ export class SpatialGraph<N extends object = NodeAttributes, E extends object = 
         return { changed: false, moved: [], ends: [], connectors: [], splits: [], passed: [] };
       }
 
-      const models = new Map(steps.map(({ model }) => [model, this.edgeSnapshot(model)]));
+      const before = new Map(
+        steps.flatMap(({ lines }) => lines).map((line) => [line, this.edgeSnapshot(line)]),
+      );
       const spent = new Map(
         steps.flatMap((step) =>
           step.spent === null ? [] : [[step.spent, this.edgeSnapshot(step.spent)] as const],
@@ -1996,14 +1998,15 @@ export class SpatialGraph<N extends object = NodeAttributes, E extends object = 
       const { edges, splits } = draft.polyline(
         steps
           .filter(({ joint, to }) => joint !== this.getNodeKey(to))
-          .map(({ jointPoint, to, model }) => ({
+          .map(({ jointPoint, to, lead, lines }) => ({
             points: [jointPoint, to],
             closed: false,
             attributes: (endpoints) => {
-              const edge = models.get(model)!;
+              const joined = lines.map((line) => before.get(line)!);
+              const edge = lead === null ? null : before.get(lead)!;
               return connectAttributes
-                ? this.callback(() => connectAttributes(edge, endpoints))
-                : (edge.attributes as E);
+                ? this.callback(() => connectAttributes(edge, endpoints, joined))
+                : ((edge ?? joined[0]!).attributes as E);
             },
           })),
         0,

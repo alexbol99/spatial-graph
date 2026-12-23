@@ -36,8 +36,10 @@ export interface StepOff {
   joint: string;
   jointPoint: Point2D;
   to: Point2D;
-  /** The outside edge whose metadata a new connector takes after. */
-  model: string;
+  /** The outside edge a connector carries on; null when it runs square to the chain. */
+  lead: string | null;
+  /** The outside edges at the joint. */
+  lines: readonly string[];
 }
 
 interface Ray {
@@ -70,14 +72,19 @@ function stepFrom(
   jointPoint: Point2D,
   lines: readonly OutsideLine[],
   query: EndQuery,
-): Pick<StepOff, 'joint' | 'jointPoint' | 'to' | 'model'> {
-  const rays = raysFrom(jointPoint, lines, query.way);
-  const lead = leadOf(rays, query.limits.minAcross);
+): Pick<StepOff, 'joint' | 'jointPoint' | 'to' | 'lead' | 'lines'> {
+  const lead = leadOf(raysFrom(jointPoint, lines, query.way), query.limits.minAcross);
   const shift = lead
     ? lead.direction.multiply(query.distance / lead.across)
     : new Vector(...query.way).multiply(query.distance);
   const to = toPoint(jointPoint).translate(shift);
-  return { joint, jointPoint, to: [to.x, to.y], model: (lead ?? rays[0]!).line.edge };
+  return {
+    joint,
+    jointPoint,
+    to: [to.x, to.y],
+    lead: lead?.line.edge ?? null,
+    lines: lines.map(({ edge }) => edge),
+  };
 }
 
 /**
@@ -123,7 +130,7 @@ export function stepOff(query: EndQuery): StepOff | null {
     spent: through ? null : edge,
   };
   if (left <= query.tolerance) {
-    return { ...stay, joint: far, jointPoint: farPoint, to: farPoint, model: edge };
+    return { ...stay, joint: far, jointPoint: farPoint, to: farPoint, lead: null, lines: [] };
   }
   return { ...stay, ...stepFrom(far, farPoint, onward, { ...query, distance: left }) };
 }

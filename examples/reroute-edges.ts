@@ -37,7 +37,7 @@ const plan = graph.planShift([
 
 // Down: the crossing line is carried on by a connector to the end that left the junction.
 const result = graph.rerouteEdges(plan, -70, {
-  connectAttributes: (edge) => ({ id: `${edge.attributes.id}-connector` }),
+  connectAttributes: (edge) => ({ id: `${edge?.attributes.id}-connector` }),
 });
 result.connectors.map((edge) => edge.endpoints); // [[[800, 0], [800, -70]]]
 result.ends.map(({ edge, to }) => [edge.attributes.id, to]); // [['segment', [800, -70]]]
