@@ -93,6 +93,8 @@ local repository. Do not enforce fixed timing thresholds in correctness tests.
 - ESM with `.js` extensions on relative imports (`nodenext`).
 - Primary methods take `Point2D`/`Segment2D` tuples or `SpatialNode`/`SpatialEdge` snapshots.
   Flatten adapters say `Flatten` in the name; elements never own a graph pointer.
+  Recognize core shapes with its `isSegment`/`isMultiline` checks, not `instanceof`,
+  which fails when an app loads two copies of core.
 - Node keys derive from graph-local canonical coordinates. Use `getNodeKey` and
   the internal normalizer; never parse keys during algorithms. Exact coordinates
   are the default; `coordinatePrecision: 0` opts into the old integer grid.

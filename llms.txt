@@ -14,7 +14,8 @@ snapTolerance, snapPoint and pruneIsolated removals. Sections marked (2.2) need
 2.2.0 or later: planShift, shiftEdges, copyEdges and ShiftMode. Sections marked (2.3)
 need 2.3.0 or later: rerouteEdges.
 
-Install @flatten-js/spatial-graph and its peer @flatten-js/core. ESM and CommonJS
+Install @flatten-js/spatial-graph and its peer @flatten-js/core 2.x (pre-release:
+@flatten-js/core@next); core 1.x is not supported. ESM and CommonJS
 are supported on Node.js 22+. Import from the package root only. For consumers,
 this file, README.md, and dist/index.d.ts (ESM) / dist/index.d.cts (CJS) ship in the
 package; examples/, docs/, AGENTS.md and CLAUDE.md are repository-only material.
@@ -964,7 +965,8 @@ custom node fields still require createNodeAttributes. See save-and-load.ts.
 
 Flatten adapter names explicitly include Flatten; snapshots expose
 toFlattenPoint()/toFlattenSegment(). Segments and straight Multilines are
-supported; unsupported arcs/rays/lines throw before batch insertion.
+supported; unsupported arcs/rays/lines throw before batch insertion. Shapes from
+another loaded copy of core 2.x are accepted; core 1.x shapes throw.
 fromGeoJSON accepts Point/LineString/MultiLineString features, maps properties to
 metadata, rejects extra dimensions unless dropExtraDimensions is explicit, and
 accepts onReport for precision collapses. Geometry is Cartesian, not geodesic.

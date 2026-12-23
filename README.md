@@ -26,12 +26,13 @@ for findings and validation scope. Repository-only links require a source checko
 ## Install
 
 ```sh
-npm install @flatten-js/spatial-graph @flatten-js/core
+npm install @flatten-js/spatial-graph @flatten-js/core@next
 ```
 
 ESM and CommonJS are supported, with declarations for both. Node.js 22+ is
-required. Raw TypeScript examples require Node.js 22.18+. Flatten is a peer
-for explicit geometry conversions. Graphology and RBush are internal runtime
+required. Raw TypeScript examples require Node.js 22.18+. `@flatten-js/core` 2.x
+(currently a pre-release under the `next` tag) is a peer for geometry and explicit
+conversions; 1.x is not supported. Graphology and RBush are internal runtime
 dependencies; SpatialGraph does not extend Graphology.
 
 ## Usage
@@ -817,7 +818,8 @@ imports with policy options without explicit default generics.
 `addFlattenSegment`, `addFlattenSegments`, `removeFlattenSegment`,
 `getFlattenPoints`, and `getFlattenSegments` are explicit adapters. Straight
 Multilines expand into segments; arcs, rays and lines are rejected before batch
-insertion. Snapshots expose `toFlattenPoint`/`toFlattenSegment` conversions.
+insertion. Shapes from another loaded copy of core 2.x are accepted; shapes built by
+core 1.x are rejected. Snapshots expose `toFlattenPoint`/`toFlattenSegment` conversions.
 
 `fromGeoJSON` imports Point, LineString and MultiLineString features. Properties
 become user metadata; extra dimensions throw unless `dropExtraDimensions` is
