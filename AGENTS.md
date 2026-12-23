@@ -4,7 +4,7 @@ Guidance for AI coding agents working in this repository. For agents *using* the
 package in another project, see [llms.txt](llms.txt).
 `CLAUDE.md` imports this file; keep contributor instructions here rather than
 maintaining a second copy. The current checkout implements the 2.x API (the breaking 2.0
-redesign plus the additive 2.1, 2.2 and 2.3 features), with package version `2.3.0`. Check
+redesign plus the additive 2.1, 2.2 and 2.3 features), with package version `2.3.1`. Check
 npm/release status when discussing publication.
 
 ## What this is

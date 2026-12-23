@@ -983,6 +983,8 @@ export class SpatialGraph<N extends object = NodeAttributes, E extends object = 
       );
       return register(near ?? existingNode(raw) ?? onSegments(raw, segments));
     };
+    const hasEnd = (segment: Segment2D, point: Point2D): boolean =>
+      segment.some((end) => pointKey(end) === pointKey(point));
     for (let pass = 0; pass < 16; pass++) {
       type Piece = { chain: Point2D[]; index: number; segment: Segment2D; fresh: boolean };
       const all: Piece[] = [];
@@ -1005,28 +1007,38 @@ export class SpatialGraph<N extends object = NodeAttributes, E extends object = 
       }
 
       const inserts = new Map<Point2D[], Map<number, Point2D[]>>();
-      const insert = (piece: Piece, point: Point2D) => {
-        if (piece.segment.some((end) => pointKey(end) === pointKey(point))) {
-          return;
+      const insert = (piece: Piece, point: Point2D): boolean => {
+        if (hasEnd(piece.segment, point)) {
+          return false;
         }
         const byIndex = inserts.get(piece.chain) ?? new Map<number, Point2D[]>();
         inserts.set(piece.chain, byIndex);
         byIndex.set(piece.index, [...(byIndex.get(piece.index) ?? []), point]);
+        return true;
       };
       const node = (first: Piece, second: Piece) => {
-        const result = intersectSegments(first.segment, second.segment, exact);
+        const segments = [first.segment, second.segment];
+        const cut = (raw: Point2D): boolean => {
+          if (segments.some((segment) => projectPoint(raw, segment).distance > exact)) {
+            return false;
+          }
+          const point = exactPoint(raw, segments);
+          const cutFirst = insert(first, point);
+          const cutSecond = insert(second, point);
+          return cutFirst || cutSecond;
+        };
 
-        if (result.type === 'none') {
+        // Merged contacts leave many pieces almost on one line, where a computed crossing is an
+        // arbitrary point of the overlap and each one makes new slivers to cross. Cut at existing
+        // ends first; a pair needs a new point only when it has no end in common.
+        const cutAtEnds = segments.flat().filter(cut).length > 0;
+        if (cutAtEnds || first.segment.some((end) => hasEnd(second.segment, end))) {
           return;
         }
-        for (const raw of result.type === 'point' ? [result.point] : result.endpoints) {
-          if (
-            [first, second].every(({ segment }) => projectPoint(raw, segment).distance <= exact)
-          ) {
-            const point = exactPoint(raw, [first.segment, second.segment]);
-            insert(first, point);
-            insert(second, point);
-          }
+        const result = intersectSegments(first.segment, second.segment, exact);
+
+        if (result.type === 'point') {
+          cut(result.point);
         }
       };
 
