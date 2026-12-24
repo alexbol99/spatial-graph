@@ -1,4 +1,4 @@
-# @flatten-js/spatial-graph 2.x
+# @flatten-js/spatial-graph 3.0 (pre-release)
 
 > A 2D simple undirected Cartesian graph with private Graphology storage and
 > mutable RBush candidate indexes. Nodes are coordinates; edges are straight
@@ -6,16 +6,17 @@
 
 ## Read this first
 
-This file describes the 2.x API. Inspect the installed package version before
-using these recipes in a 1.x project; 2.0 includes breaking changes. Sections
+This file describes 3.0, which has the API of 2.x and needs @flatten-js/core 2.x.
+Inspect the installed package version before using these recipes in an older
+project: 2.0 includes breaking changes, and 2.x needs core 1.7. Sections
 marked (2.1) need 2.1.0 or later: getIncidentEdges, SpatialEdge.otherEnd,
 getEdgesByLeftTurn, walkEdges, findNearestEdge options, addPolyline, moveNode
 snapTolerance, snapPoint and pruneIsolated removals. Sections marked (2.2) need
 2.2.0 or later: planShift, shiftEdges, copyEdges and ShiftMode. Sections marked (2.3)
 need 2.3.0 or later: rerouteEdges.
 
-Install @flatten-js/spatial-graph and its peer @flatten-js/core 2.x (pre-release:
-@flatten-js/core@next); core 1.x is not supported. ESM and CommonJS
+Install the pre-releases with npm install @flatten-js/spatial-graph@next
+@flatten-js/core@next. The peer is core 2.x; core 1.x is not supported. ESM and CommonJS
 are supported on Node.js 22+. Import from the package root only. For consumers,
 this file, README.md, and dist/index.d.ts (ESM) / dist/index.d.cts (CJS) ship in the
 package; examples/, docs/, AGENTS.md and CLAUDE.md are repository-only material.

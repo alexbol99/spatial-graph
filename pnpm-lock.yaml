@@ -34,8 +34,8 @@ importers:
         specifier: ^0.18.5
         version: 0.18.5
       '@flatten-js/core':
-        specifier: 2.0.0-alpha.0
-        version: 2.0.0-alpha.0
+        specifier: 2.0.0-alpha.1
+        version: 2.0.0-alpha.1
       '@types/node':
         specifier: ^24.0.0
         version: 24.19.0
@@ -241,8 +241,8 @@ packages:
     cpu: [x64]
     os: [win32]
 
-  '@flatten-js/core@2.0.0-alpha.0':
-    resolution: {integrity: sha512-eBbw1K0tD8iXTEswE0EP/WICBxnPLQ7IqaF1/pjfsS1TVUJIXmzcbk2fyuMe+CLRYt8kp+oT6w9A8FYTs5fcNg==}
+  '@flatten-js/core@2.0.0-alpha.1':
+    resolution: {integrity: sha512-MSF8822vGeJxp0d/AR/VycGO4/4/hbU2czBnWtKRn81khbU9NkjVjmOLy9SXT13/W3+/qZ1hKGnxEmqE83DV8A==}
     engines: {node: '>=20'}
 
   '@flatten-js/interval-tree@2.1.1':
@@ -1358,7 +1358,7 @@ snapshots:
   '@esbuild/win32-x64@0.28.2':
     optional: true
 
-  '@flatten-js/core@2.0.0-alpha.0':
+  '@flatten-js/core@2.0.0-alpha.1':
     dependencies:
       '@flatten-js/interval-tree': 2.1.1
 
