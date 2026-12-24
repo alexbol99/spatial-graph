@@ -3,8 +3,9 @@
 Guidance for AI coding agents working in this repository. For agents *using* the
 package in another project, see [llms.txt](llms.txt).
 `CLAUDE.md` imports this file; keep contributor instructions here rather than
-maintaining a second copy. The current checkout implements the 2.x API (the breaking 2.0
-redesign plus the additive 2.1, 2.2 and 2.3 features), with package version `2.3.1`. Check
+maintaining a second copy. This is the `next` branch, package version `3.0.0-alpha.0`: the
+2.x API (the breaking 2.0 redesign plus the additive 2.1, 2.2 and 2.3 features) on
+`@flatten-js/core` 2.x. `main` holds 2.x, for core 1.7. Check
 npm/release status when discussing publication.
 
 ## What this is
@@ -93,6 +94,8 @@ local repository. Do not enforce fixed timing thresholds in correctness tests.
 - ESM with `.js` extensions on relative imports (`nodenext`).
 - Primary methods take `Point2D`/`Segment2D` tuples or `SpatialNode`/`SpatialEdge` snapshots.
   Flatten adapters say `Flatten` in the name; elements never own a graph pointer.
+  Recognize core shapes with its `isSegment`/`isMultiline` checks, not `instanceof`,
+  which fails when an app loads two copies of core.
 - Node keys derive from graph-local canonical coordinates. Use `getNodeKey` and
   the internal normalizer; never parse keys during algorithms. Exact coordinates
   are the default; `coordinatePrecision: 0` opts into the old integer grid.

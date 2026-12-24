@@ -8,10 +8,10 @@ nodes only when you explicitly split edges, insert with `addPolyline()` or call
 segments. SpatialGraph owns a private Graphology graph and mutable RBush indexes.
 Queries return immutable `SpatialNode` and `SpatialEdge` snapshots.
 
-This guide describes the 2.x API: the breaking 2.0 redesign plus additive 2.1
-features (incident edges and edge walks, snapping options, `addPolyline`,
-`snapPoint`, and `pruneIsolated` removals). Check the installed package version
-before applying these recipes to a 1.x project; see the migration section below.
+This guide describes the 3.0 pre-release. It has the 2.x API (the breaking 2.0
+redesign plus the additive 2.1, 2.2 and 2.3 features) and needs `@flatten-js/core` 2.x.
+Check the installed package version before applying these recipes to an older
+project; see the migration sections below.
 
 ## Agent and documentation entry points
 
@@ -26,12 +26,14 @@ for findings and validation scope. Repository-only links require a source checko
 ## Install
 
 ```sh
-npm install @flatten-js/spatial-graph @flatten-js/core
+npm install @flatten-js/spatial-graph@next @flatten-js/core@next
 ```
 
 ESM and CommonJS are supported, with declarations for both. Node.js 22+ is
-required. Raw TypeScript examples require Node.js 22.18+. Flatten is a peer
-for explicit geometry conversions. Graphology and RBush are internal runtime
+required. Raw TypeScript examples require Node.js 22.18+. `@flatten-js/core` 2.x
+is a peer for geometry and explicit conversions; 1.x is not supported. Both are
+pre-releases under the `next` tag. For core 1.x, install spatial-graph 2.x:
+`npm install @flatten-js/spatial-graph @flatten-js/core`. Graphology and RBush are internal runtime
 dependencies; SpatialGraph does not extend Graphology.
 
 ## Usage
@@ -817,7 +819,8 @@ imports with policy options without explicit default generics.
 `addFlattenSegment`, `addFlattenSegments`, `removeFlattenSegment`,
 `getFlattenPoints`, and `getFlattenSegments` are explicit adapters. Straight
 Multilines expand into segments; arcs, rays and lines are rejected before batch
-insertion. Snapshots expose `toFlattenPoint`/`toFlattenSegment` conversions.
+insertion. Shapes from another loaded copy of core 2.x are accepted; shapes built by
+core 1.x are rejected. Snapshots expose `toFlattenPoint`/`toFlattenSegment` conversions.
 
 `fromGeoJSON` imports Point, LineString and MultiLineString features. Properties
 become user metadata; extra dimensions throw unless `dropExtraDimensions` is
@@ -1046,7 +1049,19 @@ coordinates, options, off-edge splits and missing move sources throw actionable 
 Label setters respect generic metadata types: required string labels cannot be
 removed with `null`, and literal label unions retain their allowed values.
 
-## Migration from 1.x
+## Migration from 2.x to 3.0
+
+The spatial-graph API is unchanged; the core peer moves from 1.x to 2.x.
+
+- Upgrade `@flatten-js/core` to 2.x in the same step. Its
+  [migration guide](https://github.com/alexbol99/flatten-js/blob/next/MIGRATION.md)
+  lists what changes in your own geometry code.
+- The Flatten adapters throw a `TypeError` for shapes built by core 1.x. Shapes from
+  another loaded copy of core 2.x are accepted.
+- `shiftEdges`, `copyEdges` and `rerouteEdges` work on lines shorter than about 1e-6,
+  where they threw "Zero division".
+
+## Migration from 1.x to 2.0
 
 2.0 is a coordinated breaking change. `NxPoint`/`NxEdge` become
 `Point2D`/`Segment2D`. Collection queries return snapshots; use
@@ -1074,7 +1089,8 @@ pnpm check:browser
 
 Releases are tag-driven through GitHub Actions and npm trusted publishing.
 Update the package version, commit it, then push a matching `vX.Y.Z` tag when
-ready to release. The release workflow validates types, tests, build, package
+ready to release. A version with a pre-release part, such as `3.0.0-alpha.0`, is
+published under the npm tag `next`; others go to `latest`. The release workflow validates types, tests, build, package
 format, examples, ESM/CJS consumers, and the Chromium smoke test. Do not publish
 locally.
 CI also checks ESM/CJS generic type consumers, Graphology 0.26, and a

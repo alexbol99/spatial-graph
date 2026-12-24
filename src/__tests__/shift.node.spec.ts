@@ -907,4 +907,24 @@ describe('copyEdges', () => {
     expect(draft.edgeCount).toBe(7);
     expect(graph.edgeCount).toBe(4);
   });
+
+  it('moves lines shorter than the default tolerance of core', () => {
+    const tiny = 1e-7;
+    const run: Segment2D = [
+      [0, 3 * tiny],
+      [5 * tiny, 3 * tiny],
+    ];
+    const graph = graphOf([
+      [[0, 0], run[0]],
+      [run[0], run[1]],
+      [run[1], [6 * tiny, 0]],
+    ]);
+    graph.shiftEdges([[run]], tiny, { mode: ShiftMode.KEEP_LENGTH });
+    expect(graph.edgeCount).toBe(3);
+    const moved = graph.getNodePoints().filter(([, y]) => y > 0);
+    expect(moved).toHaveLength(2);
+    for (const [, y] of moved) {
+      expect(y / tiny).toBeCloseTo(4);
+    }
+  });
 });

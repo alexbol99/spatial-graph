@@ -1,3 +1,5 @@
+import { createRequire } from 'node:module';
+import { dirname, join } from 'node:path';
 import { describe, it, expect } from 'vitest';
 import { Arc, Multiline, Point, Segment } from '@flatten-js/core';
 import { SpatialGraph, SpatialNode, SpatialEdge } from '../index.js';
@@ -96,6 +98,28 @@ describe('SpatialGraph composition and edits', () => {
       },
     ]);
     expect(graph.getEdges().map((edge) => edge.attributes.label)).toEqual(['chain', 'chain']);
+  });
+  it('accepts Flatten shapes built by another loaded copy of core', () => {
+    const require = createRequire(import.meta.url);
+    const entry = require.resolve('@flatten-js/core');
+    const other: typeof import('@flatten-js/core') = require(join(dirname(entry), 'main.cjs'));
+    const segment = (x: number) =>
+      new other.Segment(new other.Point(x, 0), new other.Point(x + 1, 0));
+    expect(segment(0)).not.toBeInstanceOf(Segment);
+
+    const graph = new SpatialGraph();
+    graph.addFlattenSegment(segment(0));
+    graph.addFlattenSegments([
+      { shape: new other.Multiline([segment(1), segment(2)]), attributes: {} },
+    ]);
+    expect(graph.edgeCount).toBe(3);
+    expect(graph.removeFlattenSegment(segment(0))).toBe(true);
+  });
+  it('rejects Flatten shapes without the core 2.x brand', () => {
+    const graph = new SpatialGraph();
+    const legacy = { name: 'segment', start: { x: 0, y: 0 }, end: { x: 1, y: 0 } };
+    expect(() => graph.addFlattenSegments([{ shape: legacy, attributes: {} }])).toThrow(/2\.x/);
+    expect(graph.edgeCount).toBe(0);
   });
   it('keeps geometry separate from metadata and retains exact midpoint on a grid', () => {
     const graph = new SpatialGraph({ coordinatePrecision: 0 });

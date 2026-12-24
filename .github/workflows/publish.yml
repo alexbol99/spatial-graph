@@ -45,5 +45,11 @@ jobs:
 
       # OIDC auth, no NPM_TOKEN; provenance is generated automatically.
       # Scripts are skipped because the steps above already ran prepublishOnly's checks.
+      # A pre-release (3.0.0-alpha.0) goes under "next", so "latest" stays on the last stable version.
       - name: Publish
-        run: npm publish --access public --ignore-scripts
+        run: |
+          case "$GITHUB_REF_NAME" in
+            *-*) dist_tag=next ;;
+            *) dist_tag=latest ;;
+          esac
+          npm publish --access public --ignore-scripts --tag "$dist_tag"
