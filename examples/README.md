@@ -16,6 +16,10 @@ Read the first three before editing a graph; choose the rest by the task at hand
 | [metadata.ts](metadata.ts) | Required generic attributes and endpoint factory, explicit updates and label types, weight versus geometry, nested isolation with clone hooks |
 | [precision.ts](precision.ts) | Canonical keys, duplicate/collapsed insertion reports, exact projections on an integer grid, atomic rejection of off-edge rounded splits, unresolved crossings |
 | [routing.ts](routing.ts) | A* length routing, longer but cheaper custom-cost paths, closed edges, missing endpoints, nonmutating virtual routes and excluded access legs |
+| [nearest-source.ts](nearest-source.ts) | `getShortestPathTree`: every node's nearest source, next node and path in one search, starting costs, ties, closed edges, unreachable nodes |
+| [bridges.ts](bridges.ts) | `getBridges`: edges whose removal disconnects the network, closed edges, mutation guard |
+| [two-way-reach.ts](two-way-reach.ts) | `getTwoWayReach`: what keeps a way to a target when one edge fails, one-way and two-way targets, membership checks, closed edges, retained results |
+| [dead-ends.ts](dead-ends.ts) | `getDeadEnds`: where a second way opens, all closed ends with distances, the deepest point of a loop inside an edge, a single target, caller-side length limits |
 | [traversal.ts](traversal.ts) | Graphology BFS/DFS wrappers, snapshot callbacks and depth, all components versus one start, branch pruning and mutation guards |
 | [edge-walk.ts](edge-walk.ts) | Incident edges in neighbor order, far endpoint by position, a left-turn walk over edges, missing nodes and snapshots retained across a move |
 | [left-turn-walk.ts](left-turn-walk.ts) | `walkEdges`: depth-first edge walk in left-turn order, edge numbering from a start and heading, depth along the walk, pruning past a node, mutation guard |
