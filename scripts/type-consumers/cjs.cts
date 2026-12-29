@@ -61,6 +61,20 @@ graph.dfsFromNode(node, async () => {});
 graph.getShortestPath([0, 0], [3, 4], { algorithm: graphPackage.PathAlgorithm.Dijkstra });
 // @ts-expect-error Algorithm strings must use the exported enum.
 graph.getShortestPath([0, 0], [3, 4], { algorithm: 'astar' });
+const tree: graphPackage.ShortestPathTree<{ tag?: string }, { width: number }> =
+  graph.getShortestPathTree([node, { node: [3, 4], cost: 1 }]);
+const reach: graphPackage.TwoWayReach<{ tag?: string }, { width: number }> = graph.getTwoWayReach([
+  node,
+  { node: [3, 4], ways: 2 },
+]);
+const bridges: graphPackage.SpatialEdge<{ tag?: string }, { width: number }>[] = graph.getBridges({
+  closed: (edge) => reach.hasEdge(edge) || tree.get(edge.source) === null,
+});
+void bridges;
+const deadEnds: graphPackage.DeadEnd<{ tag?: string }, { width: number }>[] = graph.getDeadEnds([
+  node,
+]);
+void deadEnds;
 // @ts-expect-error Required edge metadata.
 graph.addEdge([
   [0, 0],

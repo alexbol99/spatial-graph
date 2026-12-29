@@ -4,7 +4,7 @@ Guidance for AI coding agents working in this repository. For agents *using* the
 package in another project, see [llms.txt](llms.txt).
 `CLAUDE.md` imports this file; keep contributor instructions here rather than
 maintaining a second copy. The current checkout implements the 2.x API (the breaking 2.0
-redesign plus the additive 2.1, 2.2 and 2.3 features), with package version `2.3.1`. Check
+redesign plus the additive 2.1, 2.2, 2.3 and 2.4 features), with package version `2.4.0`. Check
 npm/release status when discussing publication.
 
 ## What this is
@@ -56,7 +56,13 @@ local repository. Do not enforce fixed timing thresholds in correctness tests.
   branches to nested ternaries when they make an operation easier to read.
 - Use `PathAlgorithm.Dijkstra` / `PathAlgorithm.AStar` for routing; do not spell
   algorithm strings in implementation or recipes. Pathfinding delegates to
-  `graphology-shortest-path`; the local heap is only for spatial index search.
+  `graphology-shortest-path`. The local heap is for spatial index search and for
+  `shortestPathTree` (`src/algorithms/routing.ts`): upstream single-source search takes one
+  start and stores a whole path per node. Do not use it for point-to-point routing.
+- `getBridges` and `getTwoWayReach` share one iterative low-link search in
+  `src/algorithms/connectivity.ts`. The outside node of two-way reach exists only there, never
+  in graph storage. `getDeadEnds` (`src/algorithms/deadEnds.ts`) builds on that and on
+  `shortestPathTree`; a dead end has exactly one opening, since two would make it two-way. Which edges are closed, and what a missing second way means, is the caller's.
 - Connected components delegate directly to `graphology-components` on private
   storage and return DFS-ordered snapshots. Keep edge-once chain/cycle decomposition
   local: it has a different contract from Graphology simple-path enumeration.

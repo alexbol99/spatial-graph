@@ -243,6 +243,224 @@ yourself if your application includes the access legs. Virtual routing uses a
 temporary Graphology copy with projection nodes, adding O(V+E) time and space
 per query before the search.
 
+**Find the nearest of many sources (2.4)**
+
+<!-- example: nearest-source.ts -->
+
+```ts
+import { SpatialGraph } from '@flatten-js/spatial-graph';
+
+// A street with a depot at each end.
+const graph = new SpatialGraph();
+graph.addPolyline(
+  [
+    [0, 0],
+    [10, 0],
+    [20, 0],
+    [30, 0],
+    [40, 0],
+  ],
+  { tolerance: 0 },
+);
+
+// One search from all depots gives every node its nearest one.
+const tree = graph.getShortestPathTree([
+  [0, 0],
+  [40, 0],
+]);
+const entry = tree.get([30, 0]); // null when absent or unreachable
+if (entry) {
+  entry.cost; // 10
+  entry.next?.point; // [40, 0], the next node on the way
+  entry.source.point; // [40, 0], the depot it leads to
+}
+const path = tree.pathFrom([10, 0]); // SpatialPath from the node to its depot
+
+// A starting cost of 25 at the right depot moves the border between the two.
+const delayed = graph.getShortestPathTree([[0, 0], { node: [40, 0], cost: 25 }]);
+const total = delayed.get([30, 0])?.cost; // 30, now from [0, 0]
+```
+
+`getShortestPathTree(sources, { cost })` runs one Dijkstra search from all sources.
+`entries` lists `{ node, cost, next, edge, source }` for every node that reaches a
+source, cheapest first; `get(node)` finds one and `pathFrom(node)` gives the whole
+`SpatialPath` from the node to its source. Both return `null` for absent and unreachable
+nodes. `cost` works as in `getShortestPath`. A source given as `{ node, cost }` starts at
+that finite nonnegative cost; `null` or `Infinity` leaves it out. An entry's `cost`
+includes the starting cost, a path's `cost` does not. A source may itself lead to a
+cheaper one. Equal costs go to the source listed first, then to the path found first.
+Missing sources are ignored; a repeated one keeps its lowest cost. The result describes
+the graph as it was at the call.
+
+**Find bridges (2.4)**
+
+<!-- example: bridges.ts -->
+
+```ts
+import { SpatialGraph } from '@flatten-js/spatial-graph';
+import type { SpatialEdge } from '@flatten-js/spatial-graph';
+
+// A square loop with a tail of two edges.
+const graph = new SpatialGraph();
+graph.addPolyline(
+  [
+    [0, 0],
+    [10, 0],
+    [10, 10],
+    [0, 10],
+  ],
+  { tolerance: 0, closed: true, attributes: { name: 'loop' } },
+);
+graph.addPolyline(
+  [
+    [10, 0],
+    [20, 0],
+    [30, 0],
+  ],
+  { tolerance: 0, attributes: { name: 'tail' } },
+);
+
+// Removing a bridge disconnects its component; edges on a loop are never bridges.
+const bridges = graph.getBridges(); // the two tail edges
+
+// Closed edges count as absent, so the rest of an opened loop turns into bridges.
+const shut = graph.getEdge([
+  [0, 0],
+  [10, 0],
+]);
+const closed = (edge: SpatialEdge) => shut !== null && edge.equals(shut);
+const withoutOne = graph.getBridges({ closed }); // three loop edges and the tail
+```
+
+`getBridges()` returns the edges whose removal disconnects their component, over all
+components in O(V+E). An edge for which `closed` returns true counts as absent: it is
+neither crossed nor returned. To share a routing `cost` callback, pass
+`closed: (edge) => cost(edge) === null`.
+
+**Find what has two ways out (2.4)**
+
+<!-- example: two-way-reach.ts -->
+
+```ts
+import { SpatialGraph } from '@flatten-js/spatial-graph';
+
+// Two supply points joined by a line, with a loop and a spur hanging off it.
+const graph = new SpatialGraph();
+const add = (points: [number, number][], closed = false) =>
+  graph.addPolyline(points, { tolerance: 0, closed });
+add([
+  [0, 0],
+  [10, 0],
+  [20, 0],
+  [30, 0],
+]);
+add(
+  [
+    [10, 0],
+    [10, 10],
+    [0, 10],
+  ],
+  true,
+);
+add([
+  [20, 0],
+  [20, 5],
+]);
+
+// What has two ways to a supply point that share no edge?
+const reach = graph.getTwoWayReach([
+  [0, 0],
+  [30, 0],
+]);
+const onLine = reach.hasNode([20, 0]); // true: one way to each supply point
+const onSpur = reach.hasNode([20, 5]); // false: both ways share the spur
+const weak = graph.getEdges().filter((edge) => !reach.hasEdge(edge)); // the spur
+
+// One target is one way out, so a loop back to it is not a second way ...
+const single = graph.getTwoWayReach([[10, 0]]); // empty
+// ... unless that target offers two separate ways itself.
+const double = graph.getTwoWayReach([{ node: [10, 0], ways: 2 }]); // the loop at [10, 0]
+```
+
+`getTwoWayReach(targets, { closed })` returns the nodes and edges with two ways to the
+targets that share no edge, so they still reach a target when any one edge fails. Each
+target is one way out: a loop back to a single target is not a second way. Pass
+`{ node, ways: 2 }` for a target with two separate ways out; it is then two-way itself,
+and so is a loop back to it. The ways may share nodes. A repeated target counts once,
+with its largest `ways`; targets missing from the graph are ignored, and no targets
+give an empty result. `nodes` and `edges` are snapshots in graph order; `hasNode` and
+`hasEdge` take constant time and describe the graph as it was at the call.
+
+**Find dead ends (2.4)**
+
+<!-- example: dead-ends.ts -->
+
+```ts
+import { SpatialGraph } from '@flatten-js/spatial-graph';
+import type { Point2D } from '@flatten-js/spatial-graph';
+
+// A line between two depots, with a forked spur and a loop on a stem.
+const graph = new SpatialGraph();
+const lines: Point2D[][] = [
+  [
+    [0, 0],
+    [10, 0],
+    [20, 0],
+    [30, 0],
+  ],
+  [
+    [10, 0],
+    [10, 5],
+    [10, 9],
+  ],
+  [
+    [10, 5],
+    [12, 5],
+  ],
+  [
+    [20, 0],
+    [20, 5],
+    [23, 5],
+    [23, 9],
+    [20, 5],
+  ],
+];
+for (const points of lines) {
+  graph.addPolyline(points, { tolerance: 0 });
+}
+
+const [spur, loop] = graph.getDeadEnds([
+  [0, 0],
+  [30, 0],
+]);
+if (spur && loop) {
+  spur.opening.point; // [10, 0], where a second way opens
+  spur.tips.map((tip) => tip.distance); // [9, 7], every closed end, deepest first
+  const [deepest] = loop.tips; // kind 'loop': the loop has no closed end
+  deepest?.point; // [23, 8], inside an edge, so deepest.node is null
+  deepest?.points; // the walk back: [23, 8], [23, 5], [20, 5], [20, 0]
+}
+
+// With a single one-way target nothing is two-way: one dead end, which opens at the target.
+const [all] = graph.getDeadEnds([[0, 0]]); // all.secondWay is false
+```
+
+`getDeadEnds(targets, { closed })` groups the open edges that reach a target but have
+one way out only; `targets`, `ways` and `closed` work as in `getTwoWayReach`. Edges
+connected through nodes that are not two-way form one dead end, so two spurs that meet
+only at a two-way node are two. Each dead end has one `opening`: the two-way node it
+hangs from. Where the only target is a one-way one, no node is two-way: everything
+connected to it is one dead end that opens at the target, with `secondWay: false`.
+Edges cut off from every target are left out.
+
+`tips` holds every closed end (`kind: 'end'`), deepest first, each with its `distance`
+in edge lengths and the walk back as `points` and `edges`. If the farthest point of the
+dead end lies on a loop with one way in and is deeper than every closed end, it comes
+first with `kind: 'loop'`. It may lie inside an edge: `node` is then `null`, `point` is
+exact, and only part of the first walked edge counts. A dead end has at most one loop
+tip. The graph is not changed; length limits and which tip matters are the caller's
+decision.
+
 **Snap and connect**
 
 <!-- example: snap-and-connect.ts -->
@@ -1032,7 +1250,7 @@ a component differs from the previous BFS traversal; do not use it as a route.
 | Metadata | `getNodeAttributes`, `getEdgeAttributes`, `mergeNodeAttributes`, `mergeEdgeAttributes`, node/edge label getters/setters, graph attribute methods |
 | Edits | `addNode`, `addEdge`, `addEdges`, `addPolyline`, `removeNode(s)`, `removeEdge(s)`, `removeStubNode`, `clear`, `moveNode(s)`, `mergeNodeInto`, `splitEdge`, `joinNode`, `collapseDegree2Node`, `union`, `shiftEdges`, `rerouteEdges`, `copyEdges` |
 | Traversal | `bfs`, `bfsFromNode`, `dfs`, `dfsFromNode`, `walkEdges` |
-| Algorithms | `planShift`, `findNearestNode`, `findNearestEdge`, `snapPoint`, `getShortestPath`, `route`, `getPathLength`, `getLongestEdge`, `findPaths`, `findTerminalPaths`, `planarize`, `mergeNearbyNodes`, orthogonality/left-turn queries (`getNeighborsByLeftTurn`, `getEdgesByLeftTurn`) |
+| Algorithms | `planShift`, `findNearestNode`, `findNearestEdge`, `snapPoint`, `getShortestPath`, `getShortestPathTree`, `route`, `getBridges`, `getTwoWayReach`, `getDeadEnds`, `getPathLength`, `getLongestEdge`, `findPaths`, `findTerminalPaths`, `planarize`, `mergeNearbyNodes`, orthogonality/left-turn queries (`getNeighborsByLeftTurn`, `getEdgesByLeftTurn`) |
 | Copies and adapters | `copy`, `emptyCopy`, `nullCopy`, `getSubgraph`, `export`, `import`, `fromJSON`, `fromLegacyJSON`, Graphology/Flatten/GeoJSON methods, `fromPoints` |
 
 Missing node/edge geometry and metadata queries return `null`; neighbor queries
