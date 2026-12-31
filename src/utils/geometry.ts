@@ -6,6 +6,12 @@ export const distance = (a: Point2D, b: Point2D): number => Math.hypot(...vector
 
 export const midpoint = ([a, b]: Segment2D): Point2D => [a[0] / 2 + b[0] / 2, a[1] / 2 + b[1] / 2];
 
+/** Point at parameter t of a segment, without overflow for representable ends. */
+export const interpolate = ([a, b]: Segment2D, t: number): Point2D => [
+  a[0] * (1 - t) + b[0] * t,
+  a[1] * (1 - t) + b[1] * t,
+];
+
 export const dot = (a: Vector2D, b: Vector2D): number => a[0] * b[0] + a[1] * b[1];
 
 export const cross = (a: Vector2D, b: Vector2D): number => a[0] * b[1] - a[1] * b[0];
