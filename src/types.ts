@@ -268,6 +268,101 @@ export interface PathOptions<N extends object = NodeAttributes, E extends object
   /** Finite, nonnegative, admissible, zero at the goal. Nodes may reopen. */
   heuristic?: (node: SpatialNode<N>, goal: SpatialNode<N>) => number;
 }
+/** A source of getShortestPathTree with a starting cost. */
+export interface PathSource<N extends object = NodeAttributes> {
+  node: NodeInput<N>;
+  /** Finite nonnegative cost added to every path to this source; null or Infinity leaves it out. Default 0. */
+  cost?: number | null;
+}
+/** getShortestPathTree options. */
+export type ShortestPathTreeOptions<
+  N extends object = NodeAttributes,
+  E extends object = EdgeAttributes,
+> = Pick<PathOptions<N, E>, 'cost'>;
+/** How one node reaches its cheapest source. */
+export interface ShortestPathTreeEntry<
+  N extends object = NodeAttributes,
+  E extends object = EdgeAttributes,
+> {
+  readonly node: SpatialNode<N>;
+  /** Cost of the path plus the starting cost of `source`. */
+  readonly cost: number;
+  /** Next node on the way to the source; null when this node is its own source. */
+  readonly next: SpatialNode<N> | null;
+  /** The edge from this node to `next`; null when this node is its own source. */
+  readonly edge: SpatialEdge<N, E> | null;
+  /** The source this node leads to. */
+  readonly source: SpatialNode<N>;
+}
+/** Result of getShortestPathTree: the graph as it was at the call. */
+export interface ShortestPathTree<
+  N extends object = NodeAttributes,
+  E extends object = EdgeAttributes,
+> {
+  /** Every node that reaches a source, cheapest first. */
+  readonly entries: readonly ShortestPathTreeEntry<N, E>[];
+  /** Entry of a node; null when it is absent or reaches no source. @throws For invalid coordinates. */
+  get(node: NodeInput<N>): ShortestPathTreeEntry<N, E> | null;
+  /**
+   * Path from a node to its source; null when the node is absent or reaches no source. Its `cost`
+   * is the sum of its edge costs, without the starting cost of the source.
+   * @throws For invalid coordinates.
+   */
+  pathFrom(node: NodeInput<N>): SpatialPath<N, E> | null;
+}
+/** Options for queries about which edges hold the graph together. */
+export interface ConnectivityOptions<
+  N extends object = NodeAttributes,
+  E extends object = EdgeAttributes,
+> {
+  /** True closes the edge: it is neither crossed nor returned. Runs under the callback guard. */
+  closed?: (edge: SpatialEdge<N, E>) => boolean;
+}
+/** A target of getTwoWayReach or getDeadEnds that counts as more than one way. */
+export interface TwoWayTarget<N extends object = NodeAttributes> {
+  node: NodeInput<N>;
+  /** Separate ways this target offers, a nonnegative integer; 0 leaves it out. Default 1. */
+  ways?: number;
+}
+/** Result of getTwoWayReach: the graph as it was at the call. */
+export interface TwoWayReach<N extends object = NodeAttributes, E extends object = EdgeAttributes> {
+  /** Nodes with two ways to the targets that share no edge, in graph order. */
+  readonly nodes: readonly SpatialNode<N>[];
+  /** Open edges between such nodes, in graph order. */
+  readonly edges: readonly SpatialEdge<N, E>[];
+  /** Whether `nodes` holds this node; constant time. @throws For invalid coordinates. */
+  hasNode(node: NodeInput<N>): boolean;
+  /** Whether `edges` holds this edge, in either orientation; constant time. @throws For invalid coordinates. */
+  hasEdge(edge: EdgeInput<N, E>): boolean;
+}
+/** A farthest point of a dead end, with the walk back to its opening. */
+export interface DeadEndTip<N extends object = NodeAttributes, E extends object = EdgeAttributes> {
+  /** 'end' for a closed end; 'loop' for the deepest point of a loop with one way in. */
+  readonly kind: 'end' | 'loop';
+  /** Exact position. A loop tip inside an edge is not a node of the graph. */
+  readonly point: Point2D;
+  /** The node at `point`; null inside an edge. */
+  readonly node: SpatialNode<N> | null;
+  /** The edge the tip lies on, and the first one of the walk back. */
+  readonly edge: SpatialEdge<N, E>;
+  /** Length of the walk back. */
+  readonly distance: number;
+  /** The walk back, from `point` to the opening. */
+  readonly points: readonly Point2D[];
+  /** Edges of the walk back; a tip inside an edge walks only part of the first. */
+  readonly edges: readonly SpatialEdge<N, E>[];
+}
+/** Result of getDeadEnds: one connected group of edges with a single way out. */
+export interface DeadEnd<N extends object = NodeAttributes, E extends object = EdgeAttributes> {
+  /** Where the dead end opens: its one two-way node, or the only target when none is two-way. */
+  readonly opening: SpatialNode<N>;
+  /** Whether a second way opens at `opening`; false when it is a lone one-way target. */
+  readonly secondWay: boolean;
+  /** The dead end's edges. */
+  readonly edges: readonly SpatialEdge<N, E>[];
+  /** Tips, deepest first; never empty. */
+  readonly tips: readonly DeadEndTip<N, E>[];
+}
 export interface RouteResult<N extends object = NodeAttributes, E extends object = EdgeAttributes> {
   readonly from: NearestEdgeResult<N, E>;
   readonly to: NearestEdgeResult<N, E>;

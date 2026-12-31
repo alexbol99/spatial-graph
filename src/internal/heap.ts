@@ -1,6 +1,9 @@
-/** Stable binary min-heap used by bounding-box search. */
+/**
+ * Stable binary min-heap used by bounding-box search and shortest-path trees. Equal priorities
+ * leave by lower rank, then in insertion order.
+ */
 export class MinHeap<T> {
-  private items: Array<{ value: T; priority: number; order: number }> = [];
+  private items: Array<{ value: T; priority: number; rank: number; order: number }> = [];
   private sequence = 0;
 
   get size(): number {
@@ -10,11 +13,14 @@ export class MinHeap<T> {
   private less(a: number, b: number): boolean {
     const x = this.items[a]!;
     const y = this.items[b]!;
-    return x.priority < y.priority || (x.priority === y.priority && x.order < y.order);
+    if (x.priority !== y.priority) {
+      return x.priority < y.priority;
+    }
+    return x.rank < y.rank || (x.rank === y.rank && x.order < y.order);
   }
 
-  push(value: T, priority: number): void {
-    this.items.push({ value, priority, order: this.sequence++ });
+  push(value: T, priority: number, rank = 0): void {
+    this.items.push({ value, priority, rank, order: this.sequence++ });
     let i = this.items.length - 1;
     while (i > 0) {
       const parent = (i - 1) >> 1;

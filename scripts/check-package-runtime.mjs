@@ -23,6 +23,10 @@ for (const [format, { SpatialGraph, SpatialNode, SpatialEdge, PathAlgorithm, Shi
   assert.equal(graph.findNearestNode([5, 1], { excludeNodes: graph.getNodes() }), null);
   assert.equal(graph.findNearestEdge([5, 1]).distance, 0);
   assert.equal(graph.getShortestPath([0, 0], [10, 0], { algorithm: PathAlgorithm.AStar }).edges.length, 2);
+  assert.equal(graph.getBridges().length, 2);
+  assert.equal(graph.getTwoWayReach([[0, 0], [10, 0]]).hasNode([5, 1]), true);
+  assert.equal(graph.getShortestPathTree([[0, 0], [10, 0]]).pathFrom([5, 1]).edges.length, 1);
+  assert.equal(graph.getDeadEnds([[0, 0]])[0].tips[0].edges.length, 2);
   assert.deepEqual(SpatialGraph.fromJSON(graph.export()).getEdgeSegments(), graph.getEdgeSegments());
   assert.equal(graph.getFlattenSegments().length, 2);
   assert.ok(graph.route([1, 0], [9, 0]));

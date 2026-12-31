@@ -22,6 +22,7 @@ import {
   copyData,
   distance,
   freezePoint,
+  interpolate,
   pairKey,
   pointOf,
   validateAngle,
@@ -32,7 +33,11 @@ import {
 import { projectPoint } from './utils/projection.js';
 import { intersectSegments } from './utils/intersection.js';
 import { decompose, leftTurnNeighbors, walkLeftTurn } from './algorithms/traversal.js';
-import { shortestPath } from './algorithms/routing.js';
+import { shortestPath, shortestPathTree } from './algorithms/routing.js';
+import { findBridges, twoWayNodes } from './algorithms/connectivity.js';
+import { deadEndTips, edgeGroups } from './algorithms/deadEnds.js';
+import type { KeyTip } from './algorithms/deadEnds.js';
+import type { TreeStep } from './algorithms/routing.js';
 import {
   DEFAULT_MIN_ACROSS,
   DEFAULT_PARALLEL_TOLERANCE,
@@ -58,9 +63,12 @@ import type {
   AttributeArgs,
   BatchInsertResult,
   ConflictOptions,
+  ConnectivityOptions,
   ConstructorArgs,
   CopyEdgesOptions,
   CopyEdgesResult,
+  DeadEnd,
+  DeadEndTip,
   EdgeAttributes,
   EdgeInput,
   EdgeInsertResult,
@@ -81,6 +89,7 @@ import type {
   NodeInput,
   NodeType,
   PathOptions,
+  PathSource,
   PlanarizeResult,
   Point2D,
   PolylineInsertResult,
@@ -100,6 +109,9 @@ import type {
   ShiftOptions,
   ShiftPlan,
   ShiftPlanNode,
+  ShortestPathTree,
+  ShortestPathTreeEntry,
+  ShortestPathTreeOptions,
   SnapResult,
   SpatialGraphConfig,
   SpatialGraphJSON,
@@ -108,6 +120,8 @@ import type {
   SplitResult,
   Vector2D,
   TraversalCallback,
+  TwoWayReach,
+  TwoWayTarget,
   WalkEdgesCallback,
   WalkEdgesOptions,
 } from './types.js';
@@ -146,6 +160,19 @@ function unitOption(value: unknown, name: string, fallback: number): number {
     throw new RangeError(`${name} must be a number from 0 to 1.`);
   }
   return value;
+}
+
+/** Records from a list that mixes them with bare nodes; those become `{ node }`. */
+function nodeRecords<N extends object, T extends { node: NodeInput<N> }>(
+  list: readonly (NodeInput<N> | T)[],
+  name: string,
+): Array<Pick<T, 'node'> & Partial<T>> {
+  if (!Array.isArray(list)) {
+    throw new TypeError(`${name} must be an array of nodes or { node, ... } records.`);
+  }
+  return list.map((item) =>
+    Array.isArray(item) || item instanceof SpatialNode ? { node: item } : item,
+  );
 }
 
 /** Chains to plan from, or a plan made by planShift. */
@@ -2560,6 +2587,24 @@ export class SpatialGraph<N extends object = NodeAttributes, E extends object = 
     return decompose(this.#graph, keys).map((path) => this.path(path.nodes, path.edges));
   }
 
+  /** Validated cost of every edge, its length by default; null for a closed edge. */
+  private edgeCosts(
+    costOf: PathOptions<N, E>['cost'],
+    cache?: Map<string, SpatialNode<N>>,
+  ): Map<string, number | null> {
+    const costs = new Map<string, number | null>();
+
+    for (const key of this.#graph.edges()) {
+      const cost = costOf ? costOf(this.edgeSnapshot(key, cache)) : distance(...this.segment(key));
+      if (cost !== null && (!Number.isFinite(cost) || cost < 0)) {
+        throw new RangeError('Edge cost must be finite and nonnegative, or null to close an edge.');
+      }
+      costs.set(key, cost);
+    }
+
+    return costs;
+  }
+
   /**
    * Graphology Dijkstra or reopening A*. Missing/disconnected endpoints return null.
    * Uses private adjacency directly unless null-cost edges require a filtered copy.
@@ -2585,20 +2630,7 @@ export class SpatialGraph<N extends object = NodeAttributes, E extends object = 
         throw new Error('A heuristic requires algorithm: PathAlgorithm.AStar.');
       }
 
-      const costs = new Map<string, number | null>();
-
-      for (const key of this.#graph.edges()) {
-        const cost = options.cost
-          ? options.cost(this.edgeSnapshot(key))
-          : distance(...this.segment(key));
-        if (cost !== null && (!Number.isFinite(cost) || cost < 0)) {
-          throw new RangeError(
-            'Edge cost must be finite and nonnegative, or null to close an edge.',
-          );
-        }
-        costs.set(key, cost);
-      }
-
+      const costs = this.edgeCosts(options.cost);
       const heuristics = new Map<string, number>();
       const goalNode = this.nodeSnapshot(goal);
 
@@ -2623,6 +2655,265 @@ export class SpatialGraph<N extends object = NodeAttributes, E extends object = 
 
       const result = shortestPath(this.#graph, start, goal, costs, algorithm, heuristics);
       return result && this.path(result.nodes, result.edges, result.cost);
+    });
+  }
+
+  /**
+   * Cheapest path from every node to the nearest of many sources, found in one Dijkstra search.
+   * `cost` works as in getShortestPath: edge length by default, null closes the edge. A source
+   * given as `{ node, cost }` starts at that cost, so a source can also lead to a cheaper one.
+   * Sources missing from the graph are ignored; a repeated one keeps its lowest cost. Equal costs
+   * go to the source listed first, then to the path found first, which follows insertion order.
+   * The result does not follow later edits; its lookups return null for unreachable nodes.
+   * @throws For invalid coordinates or costs, an overflowing total cost, or mutation from callbacks.
+   */
+  getShortestPathTree(
+    sources: readonly (NodeInput<N> | PathSource<N>)[],
+    options: ShortestPathTreeOptions<N, E> = {},
+  ): ShortestPathTree<N, E> {
+    return this.guarded(() => {
+      const starts = new Map<string, number>();
+
+      for (const { node, cost = 0 } of nodeRecords<N, PathSource<N>>(sources, 'sources')) {
+        const key = this.keyOf(node);
+
+        if (cost !== null && (typeof cost !== 'number' || !(cost >= 0))) {
+          throw new RangeError(
+            'Starting cost must be nonnegative, or null or Infinity to leave the source out.',
+          );
+        }
+        if (cost !== null && cost !== Infinity && this.#graph.hasNode(key)) {
+          starts.set(key, Math.min(cost, starts.get(key) ?? Infinity));
+        }
+      }
+
+      const cache = new Map<string, SpatialNode<N>>();
+      const costs = this.edgeCosts(options.cost, cache);
+      const entries = new Map<string, ShortestPathTreeEntry<N, E>>();
+
+      for (const [key, step] of shortestPathTree(this.#graph, starts, costs)) {
+        entries.set(
+          key,
+          Object.freeze({
+            node: this.nodeSnapshot(key, cache),
+            cost: step.cost,
+            next: step.next === null ? null : this.nodeSnapshot(step.next, cache),
+            edge: step.edge === null ? null : this.edgeSnapshot(step.edge, cache),
+            source: this.nodeSnapshot(step.source, cache),
+          }),
+        );
+      }
+
+      return Object.freeze({
+        entries: Object.freeze([...entries.values()]),
+        get: (node: NodeInput<N>) => entries.get(this.keyOf(node)) ?? null,
+        pathFrom: (node: NodeInput<N>) => {
+          let entry = entries.get(this.keyOf(node));
+
+          if (!entry) {
+            return null;
+          }
+
+          const nodes = [entry.node];
+          const edges: SpatialEdge<N, E>[] = [];
+          let length = 0;
+          let cost = 0;
+
+          while (entry.next && entry.edge) {
+            nodes.push(entry.next);
+            edges.push(entry.edge);
+            length += entry.edge.length;
+            cost += costs.get(entry.edge.key)!;
+            entry = entries.get(entry.next.key)!;
+          }
+
+          return { nodes, edges, length, cost, closed: false };
+        },
+      });
+    });
+  }
+
+  /** Keys of the edges that `closed` leaves open, in graph order. */
+  private openEdges(
+    closed: ConnectivityOptions<N, E>['closed'],
+    cache: Map<string, SpatialNode<N>>,
+  ): string[] {
+    if (closed === undefined) {
+      return this.#graph.edges();
+    }
+    if (typeof closed !== 'function') {
+      throw new TypeError('closed must be a function; pass (edge) => boolean.');
+    }
+    return this.#graph.edges().filter((key) => !closed(this.edgeSnapshot(key, cache)));
+  }
+
+  /**
+   * Bridges: edges whose removal disconnects their component, in graph order; [] when every edge
+   * is on a cycle. Covers all components in O(V+E). Edges for which `closed` returns true count
+   * as absent: they are neither crossed nor returned.
+   * @throws For an invalid or failing `closed`, or mutation inside it.
+   */
+  getBridges(options: ConnectivityOptions<N, E> = {}): SpatialEdge<N, E>[] {
+    return this.guarded(() => {
+      const cache = new Map<string, SpatialNode<N>>();
+      const open = this.openEdges(options.closed, cache);
+      return findBridges(this.#graph, open).map((key) => this.edgeSnapshot(key, cache));
+    });
+  }
+
+  /** Ways per target in the graph; a repeated target keeps its largest. */
+  private targetWays(targets: readonly (NodeInput<N> | TwoWayTarget<N>)[]): Map<string, number> {
+    const ways = new Map<string, number>();
+
+    for (const { node, ways: count = 1 } of nodeRecords<N, TwoWayTarget<N>>(targets, 'targets')) {
+      const key = this.keyOf(node);
+
+      if (!Number.isInteger(count) || count < 0) {
+        throw new RangeError('ways must be a nonnegative integer.');
+      }
+      if (this.#graph.hasNode(key)) {
+        ways.set(key, Math.max(count, ways.get(key) ?? 0));
+      }
+    }
+
+    return ways;
+  }
+
+  /**
+   * Nodes and edges with two ways to the targets that share no edge, in O(V+E). Each target is
+   * one way out, or `ways` of them when given as `{ node, ways }`. A loop back to a single
+   * one-way target is therefore no second way: two targets are needed, or one with `ways` of 2 or
+   * more, which is itself two-way along with every loop through it. An edge qualifies when it is
+   * open and both its ends qualify. Targets missing from the graph are
+   * ignored; one listed more than once counts once, with its largest `ways`. Without targets the
+   * result is empty. The result does not follow later edits.
+   * @throws For invalid coordinates or `ways`, an invalid or failing `closed`, or mutation inside it.
+   */
+  getTwoWayReach(
+    targets: readonly (NodeInput<N> | TwoWayTarget<N>)[],
+    options: ConnectivityOptions<N, E> = {},
+  ): TwoWayReach<N, E> {
+    return this.guarded(() => {
+      const ways = this.targetWays(targets);
+      const cache = new Map<string, SpatialNode<N>>();
+      const open = this.openEdges(options.closed, cache);
+      const nodes = twoWayNodes(this.#graph, open, ways);
+      const edges = new Map<string, SpatialEdge<N, E>>();
+
+      for (const key of open) {
+        const [source, target] = this.#graph.extremities(key);
+        if (nodes.has(source) && nodes.has(target)) {
+          edges.set(pairKey(source, target), this.edgeSnapshot(key, cache));
+        }
+      }
+
+      return Object.freeze({
+        nodes: Object.freeze(
+          this.#graph
+            .nodes()
+            .filter((key) => nodes.has(key))
+            .map((key) => this.nodeSnapshot(key, cache)),
+        ),
+        edges: Object.freeze([...edges.values()]),
+        hasNode: (node: NodeInput<N>) => nodes.has(this.keyOf(node)),
+        hasEdge: (edge: EdgeInput<N, E>) => {
+          const [a, b] = this.segmentOf(edge);
+          return edges.has(pairKey(this.getNodeKey(a), this.getNodeKey(b)));
+        },
+      });
+    });
+  }
+
+  /**
+   * Dead ends: connected groups of open edges that reach a target but have only one way out, as
+   * getTwoWayReach decides with the same `targets` and `closed`. Groups that meet only at a
+   * two-way node are separate. Each has one `opening`, the two-way node it hangs from. Where no
+   * node is two-way, because the only target there is a one-way one, all edges connected to
+   * that target form one dead end that opens at the target, with `secondWay: false`.
+   *
+   * Tips are every closed end (a node with one open edge, other than the opening), deepest first.
+   * If the point farthest from the opening is deeper than all of them by more than
+   * positionTolerance, it lies on a loop with one way in, possibly inside an edge, and comes
+   * first with kind 'loop'. Distances are edge lengths. Equal tips and the dead ends themselves
+   * follow graph order. Edges cut off from every target are left out, and targets missing from
+   * the graph are ignored; [] when there is no dead end. The graph is not changed.
+   * @throws For invalid coordinates or `ways`, an invalid or failing `closed`, or mutation inside it.
+   */
+  getDeadEnds(
+    targets: readonly (NodeInput<N> | TwoWayTarget<N>)[],
+    options: ConnectivityOptions<N, E> = {},
+  ): DeadEnd<N, E>[] {
+    return this.guarded(() => {
+      const ways = this.targetWays(targets);
+      const cache = new Map<string, SpatialNode<N>>();
+      const open = this.openEdges(options.closed, cache);
+      const twoWay = twoWayNodes(this.#graph, open, ways);
+
+      // Search only one-way edges. A target that is not two-way is alone in its component.
+      const lengths = new Map<string, number | null>(this.#graph.edges().map((key) => [key, null]));
+      const oneWay = open.filter((key) =>
+        this.#graph.extremities(key).some((node) => !twoWay.has(node)),
+      );
+      for (const key of oneWay) {
+        lengths.set(key, distance(...this.segment(key)));
+      }
+      const starts = new Map([...twoWay].map((key) => [key, 0]));
+      for (const [key, count] of ways) {
+        if (count > 0) {
+          starts.set(key, 0);
+        }
+      }
+      const steps = shortestPathTree(this.#graph, starts, lengths);
+      const reached = oneWay.filter((key) => steps.has(this.#graph.source(key)));
+
+      return edgeGroups(this.#graph, reached, twoWay).map((keys) => {
+        const tips = deadEndTips(this.#graph, keys, steps, lengths, this.positionTolerance);
+        const inside = this.#graph.extremities(keys[0]!).find((node) => !twoWay.has(node))!;
+        const opening = steps.get(inside)!.source;
+        return Object.freeze({
+          opening: this.nodeSnapshot(opening, cache),
+          secondWay: twoWay.has(opening),
+          edges: Object.freeze(keys.map((key) => this.edgeSnapshot(key, cache))),
+          tips: Object.freeze(tips.map((tip) => this.deadEndTip(tip, steps, cache))),
+        });
+      });
+    });
+  }
+
+  /** Follow a tip's walk back; both ways back from inside an edge are equally long. */
+  private deadEndTip(
+    tip: KeyTip,
+    steps: ReadonlyMap<string, TreeStep>,
+    cache: Map<string, SpatialNode<N>>,
+  ): DeadEndTip<N, E> {
+    const points: Point2D[] = [];
+    const edges: SpatialEdge<N, E>[] = [];
+    let key = tip.node;
+
+    if (key === null) {
+      const edge = this.edgeSnapshot(tip.edge, cache);
+      points.push(freezePoint(interpolate(edge.endpoints, tip.offset / edge.length)));
+      edges.push(edge);
+      key = edge.source.key;
+    }
+
+    while (key !== null) {
+      const step: TreeStep = steps.get(key)!;
+      points.push(this.nodeSnapshot(key, cache).point);
+      if (step.edge !== null) {
+        edges.push(this.edgeSnapshot(step.edge, cache));
+      }
+      key = step.next;
+    }
+
+    return Object.freeze({
+      kind: tip.kind,
+      point: points[0]!,
+      node: tip.node === null ? null : this.nodeSnapshot(tip.node, cache),
+      edge: edges[0]!,
+      distance: tip.distance,
+      points: Object.freeze(points),
+      edges: Object.freeze(edges),
     });
   }
 

@@ -1,9 +1,12 @@
 import { PathAlgorithm, SpatialGraph, SpatialNode, SpatialEdge } from '@flatten-js/spatial-graph';
 import type {
+  DeadEnd,
   NearestNodeOptions,
   Point2D,
+  ShortestPathTree,
   SpatialGraphJSON,
   TraversalCallback,
+  TwoWayReach,
 } from '@flatten-js/spatial-graph';
 interface NodeData {
   label: string;
@@ -85,6 +88,24 @@ graph.dfs((point: Point2D) => {});
 graph.getShortestPath([0, 0], [1, 0], { algorithm: PathAlgorithm.AStar });
 // @ts-expect-error Use a named algorithm; typos are not valid enum members.
 graph.getShortestPath([0, 0], [1, 0], { algorithm: 'astart' });
+const tree: ShortestPathTree<NodeData, EdgeData> = graph.getShortestPathTree(
+  [[0, 0], node, { node, cost: null }],
+  { cost: (edge) => edge.attributes.width },
+);
+const sourceLabel: string | undefined = tree.get(node)?.source.attributes.label;
+void sourceLabel;
+const reach: TwoWayReach<NodeData, EdgeData> = graph.getTwoWayReach([node, { node, ways: 2 }], {
+  closed: (edge) => edge.attributes.width === 0,
+});
+const twoWay: boolean = graph.getBridges().some((edge) => reach.hasEdge(edge));
+void twoWay;
+const deadEnds: DeadEnd<NodeData, EdgeData>[] = graph.getDeadEnds([{ node, ways: 2 }]);
+const tipWidth: number | undefined = deadEnds[0]?.tips[0]?.edge.attributes.width;
+void tipWidth;
+// @ts-expect-error Sources are a list, not a single point.
+graph.getShortestPathTree([0, 0]);
+// @ts-expect-error Closing is a boolean decision; return null costs only from cost callbacks.
+graph.getBridges({ closed: (edge) => edge.attributes.width });
 // @ts-expect-error Required endpoint metadata factory.
 new SpatialGraph<NodeData, EdgeData>();
 // @ts-expect-error Required edge width.
