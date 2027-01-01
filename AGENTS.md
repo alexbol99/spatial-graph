@@ -3,7 +3,7 @@
 Guidance for AI coding agents working in this repository. For agents *using* the
 package in another project, see [llms.txt](llms.txt).
 `CLAUDE.md` imports this file; keep contributor instructions here rather than
-maintaining a second copy. This is the `next` branch, package version `3.0.0-alpha.3`: the
+maintaining a second copy. This is the `next` branch, package version `3.0.0-alpha.5`: the
 2.x API (the breaking 2.0 redesign plus the additive 2.1, 2.2, 2.3 and 2.4 features) on
 `@flatten-js/core` 2.x. `main` holds 2.x, for core 1.7. Check
 npm/release status when discussing publication.

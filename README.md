@@ -1279,6 +1279,8 @@ The spatial-graph API is unchanged; the core peer moves from 1.x to 2.x.
   another loaded copy of core 2.x are accepted.
 - `shiftEdges`, `copyEdges` and `rerouteEdges` work on lines shorter than about 1e-6,
   where they threw "Zero division".
+- Errors that core throws in your own geometry code have a `code`; check them with core's
+  `isFlattenError(error)`. Errors thrown by spatial-graph itself have no code.
 
 ## Migration from 1.x to 2.0
 
